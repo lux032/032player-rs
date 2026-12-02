@@ -48,15 +48,16 @@ export component FullScreenPlayer inherits Rectangle {
     // for metadata and tags so they never bleed into the lyrics column.
     property <bool> short-wide: root.wide && root.height < 580px;
     property <length> pad-x: clamp(root.width * 0.052, 48px, 120px);
+    property <length> wide-top: round((root.short-wide ? 44px : 74px) / 1phx) * 1phx;
     property <length> wide-col-w: round(clamp(root.width * 0.27, 360px, 620px) / 1phx) * 1phx;
     property <length> wide-cover: round(max(140px, min(root.wide-col-w, root.height - (root.short-wide ? 44px : 84px) - (root.short-wide ? 236px : 260px))) / 1phx) * 1phx;
     out property <length> lyrics-x: root.pad-x + root.wide-col-w + root.pad-x;
-    out property <length> lyrics-y: 74px;
+    out property <length> lyrics-y: round(74px / 1phx) * 1phx;
     out property <length> side-w: 440px;
-    out property <length> side-x: root.width - 60px - root.side-w;
+    out property <length> side-x: round((root.width - 60px - root.side-w) / 1phx) * 1phx;
     out property <length> lyrics-w: max(200px, root.side-x - 60px - root.lyrics-x);
     out property <length> lyrics-h: root.height - root.lyrics-y - 36px;
-    out property <length> side-y: 74px;
+    out property <length> side-y: round(74px / 1phx) * 1phx;
     out property <length> side-h: root.height - root.side-y - 36px;
     // Lyrics tools in the header row of the lyrics column.
     out property <length> tools-x: root.lyrics-x + lyrics-head.preferred-width + 16px;
@@ -68,8 +69,8 @@ export component FullScreenPlayer inherits Rectangle {
     property <length> col-w: round((root.width - 2 * root.pad - root.gap) * 0.42 / 1phx) * 1phx;
     property <length> tabs-w: root.width - 2 * root.pad - root.gap - root.col-w;
     property <length> narrow-cover: round(max(120px, min(root.col-w, root.height - 2 * root.pad - 190px)) / 1phx) * 1phx;
-    out property <length> pane-x: root.pad + root.col-w + root.gap;
-    out property <length> pane-y: root.pad + 46px;
+    out property <length> pane-x: round((root.pad + root.col-w + root.gap) / 1phx) * 1phx;
+    out property <length> pane-y: round((root.pad + 46px) / 1phx) * 1phx;
     out property <length> pane-width: root.tabs-w;
     out property <length> pane-height: root.height - root.pad - root.pane-y;
 
@@ -106,7 +107,7 @@ export component FullScreenPlayer inherits Rectangle {
     // the left column (narrow).
     Rectangle {
         x: root.wide ? root.pad-x : root.pad;
-        y: root.short-wide ? 44px : root.wide ? 74px : root.pad;
+        y: root.wide ? root.wide-top : root.pad;
         width: root.wide ? root.wide-col-w : root.col-w;
         height: root.height - self.y - (root.short-wide ? 20px : 36px);
         VerticalLayout {

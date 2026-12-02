@@ -341,7 +341,7 @@ export component AppWindow inherits Window {
     // Disabled on platforms whose winit backend does not support drag_resize_window (macOS).
     in-out property <bool> disable-client-resize: false;
     property <length> resize-inset: (root.window-maximized || root.disable-client-resize) ? 0px : 4px;
-    out property <length> top-bar-h: root.wide ? 56px : 46px;
+    out property <length> top-bar-h: round((root.wide ? 56px : 46px) / 1phx) * 1phx;
     callback window-drag();
     callback window-minimize();
     callback window-toggle-maximize();
@@ -626,11 +626,11 @@ export component AppWindow inherits Window {
     property <int> tier: root.wide ? 2 : root.small ? 0 : 1;
     out property <length> bar-h: root.tier == 2 ? 92px : root.tier == 1 ? 84px : 80px;
     // The sidebar keeps its dragged width for wide windows (D6).
-    property <length> nav-w: root.wide ? clamp(root.sidebar-width, 180px, 400px) : root.small ? 64px : 72px;
+    property <length> nav-w: round((root.wide ? clamp(root.sidebar-width, 180px, 400px) : root.small ? 64px : 72px) / 1phx) * 1phx;
     property <bool> panel-docked: !root.small && root.panel-open;
     property <bool> panel-shown: root.small ? root.overlay-open : root.panel-open;
     property <length> panel-max: max(300px, min(720px, root.width * 0.4));
-    property <length> panel-w: root.wide ? clamp(root.panel-width, 300px, root.panel-max) : min(372px, root.width - 80px);
+    property <length> panel-w: round((root.wide ? clamp(root.panel-width, 300px, root.panel-max) : min(372px, root.width - 80px)) / 1phx) * 1phx;
     // The current cover in the panel; Rust decodes `np-cover-large` at
     // this size (`np-art-changed`, after resizing settles).
     out property <length> np-art-side: round(max(120px, min(root.wide ? root.panel-w - 48px : 248px, root.height - root.top-bar-h - root.bar-h - 470px)) / 1phx) * 1phx;
@@ -2586,7 +2586,7 @@ export component AppWindow inherits Window {
     // Right "now playing" panel (D2): docked beside the pages inside the
     // chassis, or an overlay drawer on narrow windows.
     if root.logged-in && root.panel-shown: right := Rectangle {
-        x: root.width - self.width - 8px;
+        x: round((root.width - self.width - 8px) / 1phx) * 1phx;
         y: root.top-bar-h;
         width: root.panel-w;
         height: root.height - root.top-bar-h - root.bar-h;

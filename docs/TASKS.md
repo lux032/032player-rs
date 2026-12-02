@@ -3,7 +3,12 @@
 当前里程碑的细粒度任务。完成打勾；需要在 Windows 上验证的标 **[Win]**。
 里程碑定义见 `PLAN.md`，功能条目见 `FEATURES.md`。
 
-## 当前状态（2026-11-28）
+## 当前状态（2026-12-02）
+
+- [x] 修复全屏播放页「接下来播放」列表发虚 [app]：移除 `queue_lyrics.slint` 中 `QueuePanel` 外层不必要的圆角 `clip: root.stage`（避开 FemtoVG `visit_clip` 离屏 `GL_LINEAR` 纹理未像素对齐导致的整体重采样模糊），为 `stage` 布局增加边线与底部圆角安全内边距，并将 `locate()` 的 `content-y`、分隔线高度、`fullscreen.slint` 的 `side-x`/`side-y`/`pane-x`/`pane-y`/三栏顶边及 `app.slint` 的 `top-bar-h`/`nav-w`/`panel-w`/`right.x` 对齐至整物理像素（`1phx`）。
+- [ ] **[Win]** 在 Windows 125% / 150% / 175% DPI 缩放下实机验证全屏宽屏与窄屏的「接下来播放」卡片文字、图标、封面清晰度，确认四角与底部渐隐边缘无溢出或压边，并检查窄屏及拖动侧栏/右栏宽度后主页与右栏保持清晰。
+
+### 2026-11-28
 
 - **v0.2.37 正式版构建已安排**：按 4K 与宽屏桌面比例放大自定义顶壳操作区（宽屏/4K 顶壳 `56px` / 常规 `46px`；全局搜索框宽屏 `480-720 x 40px`、`15px` 字、常规 `440 x 36px`；返回/右栏图标升至与侧栏底栏一致的 `20px`，窗口控制按钮增宽至 `56px` / `48px`）。正式安装包由 `v0.2.37` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.37 。
 - [x] 顶壳操作区 4K 比例放大 [app]：调整 `title_bar.slint`、`app.slint` 与 `keep_on_screen` 标题栏高度至宽屏/4K `56px` / 常规 `46px`，同步放大搜索框、返回/右栏按钮与窗口控制按钮，并补齐 `2560x1440`（4K @ 150%）`ui-snapshot` 快照与坐标回归。

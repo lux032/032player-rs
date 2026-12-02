@@ -139,7 +139,10 @@ export component QueuePanel inherits Rectangle {
     border-width: root.stage ? 1px : 0px;
     border-color: root.stage ? Theme.border.with-alpha(0.6) : transparent;
     background: root.stage ? Theme.stage-panel : Theme.surface;
-    clip: root.stage;
+    // Avoid `clip: true` on the rounded card: FemtoVG renders rounded clips into
+    // an offscreen GL_LINEAR FBO without pixel snapping, blurring the whole card
+    // at non-integer physical offsets. The list container below handles clipping
+    // with a rectangular scissor inside safe corner insets.
 
     function open-row-menu(row: QueueRow, is-current: bool, wx: length, wy: length) {
         root.menu-uid = row.uid;
@@ -170,7 +173,10 @@ export component QueuePanel inherits Rectangle {
     function locate() {
         root.needs-locate = false;
         if root.current >= 0 {
-            list.content-y = -min(max(0px, root.current * root.row-h - (list.visible-height - root.row-h) / 2), max(0px, list.content-height - list.visible-height));
+            list.content-y = -min(
+                round(max(0px, root.current * root.row-h - (list.visible-height - root.row-h) / 2) / 1phx) * 1phx,
+                floor(max(0px, list.content-height - list.visible-height) / 1phx) * 1phx,
+            );
         }
     }
 
@@ -212,6 +218,10 @@ export component QueuePanel inherits Rectangle {
     }
 
     VerticalLayout {
+        padding-top: root.stage ? ceil(1px / 1phx) * 1phx : 0px;
+        padding-left: root.stage ? ceil(1px / 1phx) * 1phx : 0px;
+        padding-right: root.stage ? ceil(1px / 1phx) * 1phx : 0px;
+        padding-bottom: root.stage ? round(10px / 1phx) * 1phx : 0px;
         // Regular sidebar toolbar (unchanged when `!root.stage`).
         if !root.stage && root.show-title: HorizontalLayout {
             padding-left: root.side-padding;
@@ -453,10 +463,11 @@ export component QueuePanel inherits Rectangle {
         }
 
         Rectangle {
-            height: 1px;
+            height: max(1phx, round(1px / 1phx) * 1phx);
             Rectangle {
                 x: root.side-padding;
                 width: parent.width - 2 * root.side-padding;
+                height: 1px;
                 background: root.stage ? Theme.border.with-alpha(0.55) : Theme.border;
             }
         }
