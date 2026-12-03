@@ -3,7 +3,12 @@
 当前里程碑的细粒度任务。完成打勾；需要在 Windows 上验证的标 **[Win]**。
 里程碑定义见 `PLAN.md`，功能条目见 `FEATURES.md`。
 
-## 当前状态（2026-12-02）
+## 当前状态（2026-12-03）
+
+- **v0.2.39 正式版构建已安排**：彻底根治 125% / 150% / 175% DPI 下全屏播放页（尤其右侧「接下来播放」文字、图标与小封面）垂直发虚的底层原因 - 移除 `FullScreenPlayer` 外层圆角 `clip: true`（避免 FemtoVG 因空 `TouchArea` 忽略后将离屏 FBO 原点落到顶部 `tools-y: 19px` -> 150% 下 `28.5phx` 半像素导致整个全屏页 50/50 垂直平均），改用无圆角内层矩形硬件裁剪，并给 `NowPlayingPanel`/`pages`/登录壳层补上 `(0,0)` `1phx` 实色锚点；队列小封面改为 Rust 预乘 RGBA 预切抗锯齿圆角（`round_image_corners`）并移除每行封面 `clip: true`，同步对齐图标居中、分隔条/尾卡行高与整数字号。正式安装包由 `v0.2.39` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.39 。
+- [x] 彻底修复全屏舞台离屏 FBO 原点偏移与队列封面模糊 [app]：移除 `fullscreen.slint` 外层圆角 `clip: true` 并改用内层矩形硬件 scissor、对齐 `pad-x`/`tools-x`/`tools-y`；为 `nowplaying.slint` 与 `app.slint` 中仍保留圆角 `clip: true` 的画布添加 `(0,0)` `1phx` 实色锚点；在 `crates/app/src/ui.rs` 新增预乘 RGBA 圆角裁剪 `round_image_corners`（含单测）并在 `events.rs` 预切队列封面、移除 `queue_lyrics.slint` 每行封面 `clip: true`，同步对齐 `IconButton`/`AutoContinueToggle` 图标居中、分隔条/尾卡行高与队列整数字号。
+
+### 2026-12-02
 
 - **v0.2.38 正式版构建已安排**：修复非整数 Windows DPI（如 125% / 175% 及部分窗口宽度）下全屏播放页右侧「接下来播放」卡片整体文字、图标与封面发虚的问题（移除 `QueuePanel` 外层不必要的圆角 `clip: root.stage` 离屏纹理路径，并为全屏三栏、队列定位与顶栏/侧栏/右栏坐标统一对齐整物理像素 `1phx`）。正式安装包由 `v0.2.38` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.38 。
 - [x] 修复全屏播放页「接下来播放」列表发虚 [app]：移除 `queue_lyrics.slint` 中 `QueuePanel` 外层不必要的圆角 `clip: root.stage`（避开 FemtoVG `visit_clip` 离屏 `GL_LINEAR` 纹理未像素对齐导致的整体重采样模糊），为 `stage` 布局增加边线与底部圆角安全内边距，并将 `locate()` 的 `content-y`、分隔线高度、`fullscreen.slint` 的 `side-x`/`side-y`/`pane-x`/`pane-y`/三栏顶边及 `app.slint` 的 `top-bar-h`/`nav-w`/`panel-w`/`right.x` 对齐至整物理像素（`1phx`）。
