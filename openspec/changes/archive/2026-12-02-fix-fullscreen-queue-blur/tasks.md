@@ -14,3 +14,8 @@
 
 - [x] 3.1 运行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace --exclude player --exclude app --exclude app-ui`，确认全部检查通过且无警告。
 - [x] 3.2 运行 `cargo run --manifest-path tools/ui-snapshot/Cargo.toml -- /tmp` 生成全屏宽屏、窄屏及深/浅主题渲染快照，目检「接下来播放」卡片四角边界、底部渐隐遮罩与列表排版无溢出或压边。
+
+## 4. v0.2.39 根因闭环与实机验证
+
+- [x] 4.1 移除 `crates/app/ui/fullscreen.slint` 外层圆角 `clip: true` 改用内层矩形硬件 scissor 并对齐 `pad-x`/`tools-x`/`tools-y`；在 `nowplaying.slint` 与 `app.slint` 圆角画布首子元素补齐 `(0, 0)` `1phx` 同底色原点锚点。
+- [x] 4.2 在 `crates/app/src/ui.rs` 与 `events.rs` 实现预乘 RGBA 队列封面圆角预切 `round_image_corners`（含单测），移除 `queue_lyrics.slint` 每行封面 `clip: true` 并对齐图标居中、分隔条/尾卡行高与整数字号；通过 `gpt-6.2-sol` 审查、CI 全量验证与 Windows 150% DPI `v0.2.39` 实机验收。

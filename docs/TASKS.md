@@ -12,7 +12,7 @@
 
 - **v0.2.38 正式版构建已安排**：修复非整数 Windows DPI（如 125% / 175% 及部分窗口宽度）下全屏播放页右侧「接下来播放」卡片整体文字、图标与封面发虚的问题（移除 `QueuePanel` 外层不必要的圆角 `clip: root.stage` 离屏纹理路径，并为全屏三栏、队列定位与顶栏/侧栏/右栏坐标统一对齐整物理像素 `1phx`）。正式安装包由 `v0.2.38` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.38 。
 - [x] 修复全屏播放页「接下来播放」列表发虚 [app]：移除 `queue_lyrics.slint` 中 `QueuePanel` 外层不必要的圆角 `clip: root.stage`（避开 FemtoVG `visit_clip` 离屏 `GL_LINEAR` 纹理未像素对齐导致的整体重采样模糊），为 `stage` 布局增加边线与底部圆角安全内边距，并将 `locate()` 的 `content-y`、分隔线高度、`fullscreen.slint` 的 `side-x`/`side-y`/`pane-x`/`pane-y`/三栏顶边及 `app.slint` 的 `top-bar-h`/`nav-w`/`panel-w`/`right.x` 对齐至整物理像素（`1phx`）。
-- [ ] **[Win]** 在 Windows 125% / 150% / 175% DPI 缩放下实机验证全屏宽屏与窄屏的「接下来播放」卡片文字、图标、封面清晰度，确认四角与底部渐隐边缘无溢出或压边，并检查窄屏及拖动侧栏/右栏宽度后主页与右栏保持清晰。
+- [x] **[Win]** 在 Windows 125% / 150% / 175% DPI 缩放下实机验证全屏宽屏与窄屏的「接下来播放」卡片文字、图标、封面清晰度，确认四角与底部渐隐边缘无溢出或压边，并检查窄屏及拖动侧栏/右栏宽度后主页与右栏保持清晰（已于 `v0.2.39` 实机验证修复）。
 
 ### 2026-11-28
 

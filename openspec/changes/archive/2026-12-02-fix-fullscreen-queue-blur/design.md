@@ -35,8 +35,14 @@
 - **依据**：项目已在 `fullscreen.slint`、`queue_lyrics.slint`、`library.slint`、`app.slint` 多处使用 `round(... / 1phx) * 1phx` 对齐封面尺寸，复用同一惯用法零额外依赖、编译期确定且跨平台有效。
 - **备选方案**：手动把 `74px` 改成 `72px`、`46px` 改成 `48px` 等 4 的倍数。放弃原因：只解决固定常量，无法覆盖 `side-x`、`pane-x`、拖动后的 `sidebar-width`/`panel-w` 以及动态窗口尺寸下的小数物理像素；而 `round(... / 1phx) * 1phx` 在 100% DPI 下完全等价原值，在 125%/150%/175% 下自动取最近物理像素（误差 <= 0.5px，肉眼无感）。
 
-### 3. 保留 `FullScreenPlayer` 外层 `clip: true` 但确保其坐标严格对齐
-- **决策**：本次保持 `FullScreenPlayer` 的 `border-radius: 10px; clip: true;`（遵循既有 `window-frame` 单画布圆角规范并防止封面大阴影 `drop-shadow-blur: 60px` 在窄/矮窗溢出画布），通过 `top-bar-h` 对齐 `1phx` 与 `x: 8px`（在所有标准 DPI 均为整物理像素）保证其回贴不发虚。
+### 3. v0.2.39 根因修正：移除 `FullScreenPlayer` 外层圆角 `clip: true`，锚定其余圆角壳层原点，并预切队列封面圆角
+- **v0.2.38 实机复核发现**：仅移除 `QueuePanel` 外层 `clip: root.stage` 后，文字水平锐度恢复，但 150% DPI 下全屏页仍在垂直方向发生 50/50 模糊。经真实 FemtoVG OpenGL 复现与截图像素剖面证实：
+  1. `TouchArea` 与无 `background` 的 `Rectangle`（被优化为 `Empty`）在 `i-slint-core` 中的 `bounding_rect` 为空，会被 `euclid::Rect::union` 忽略，因此 `FullScreenPlayer` 外层圆角 `clip: true` 的离屏 FBO 原点落到了顶部实际绘制的歌词工具胶囊 `tools-y: 19px`（150% DPI 下为 `28.5phx`，125%/175% 下为 `23.75`/`33.25phx`），导致整个全屏页在 `visit_clip` 回贴时发生垂直半像素重采样。
+  2. 每行队列封面自带的 `border-radius: 7px; clip: true;` 也会在表头副标题字体度量高度与滚轮 `content-y` 小数偏移下单独发生垂直模糊。
+- **最终落地决策（v0.2.39，已实机验证修复）**：
+  - 移除 `FullScreenPlayer` 外层 `clip: true`，改用内层全尺寸无圆角 `Rectangle { clip: true; }`（硬件 scissor，零离屏 FBO），同时将 `pad-x`、`tools-x`、`tools-y` 对齐 `1phx`。
+  - 为仍保留圆角 `clip: true` 的壳层画布（`NowPlayingPanel`、`pages`、登录/连接画布）在首子元素添加 `(0, 0)` `1phx x 1phx` 同底色实色锚点 `Rectangle`，将 `layer_origin` 永久钉死在 `(0, 0)`。
+  - 在 `crates/app/src/ui.rs` 新增预乘 RGBA 圆角裁剪 `round_image_corners`（`to_rgba8_premultiplied` / `from_rgba8_premultiplied`，避免缩放暗边），在 `events.rs` 预切队列封面并移除 `queue_lyrics.slint` 每行封面的 `clip: true`；同步对齐 `IconButton` / `AutoContinueToggle` 图标居中、分隔条/尾卡行高与队列整数字号。
 
 ## Risks / Trade-offs
 
