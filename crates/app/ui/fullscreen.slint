@@ -47,7 +47,7 @@ export component FullScreenPlayer inherits Rectangle {
     // and tighten vertical spacing while keeping the left column wide enough
     // for metadata and tags so they never bleed into the lyrics column.
     property <bool> short-wide: root.wide && root.height < 580px;
-    property <length> pad-x: clamp(root.width * 0.052, 48px, 120px);
+    property <length> pad-x: round(clamp(root.width * 0.052, 48px, 120px) / 1phx) * 1phx;
     property <length> wide-top: round((root.short-wide ? 44px : 74px) / 1phx) * 1phx;
     property <length> wide-col-w: round(clamp(root.width * 0.27, 360px, 620px) / 1phx) * 1phx;
     property <length> wide-cover: round(max(140px, min(root.wide-col-w, root.height - (root.short-wide ? 44px : 84px) - (root.short-wide ? 236px : 260px))) / 1phx) * 1phx;
@@ -60,8 +60,8 @@ export component FullScreenPlayer inherits Rectangle {
     out property <length> side-y: round(74px / 1phx) * 1phx;
     out property <length> side-h: root.height - root.side-y - 36px;
     // Lyrics tools in the header row of the lyrics column.
-    out property <length> tools-x: root.lyrics-x + lyrics-head.preferred-width + 16px;
-    out property <length> tools-y: 19px;
+    out property <length> tools-x: round((root.lyrics-x + lyrics-head.preferred-width + 16px) / 1phx) * 1phx;
+    out property <length> tools-y: round(19px / 1phx) * 1phx;
 
     // Narrow geometry: cover column 42%, tabs 58%.
     property <length> pad: 48px;
@@ -80,7 +80,13 @@ export component FullScreenPlayer inherits Rectangle {
     border-radius: 10px;
     border-width: 1px;
     border-color: Theme.border;
-    clip: true;
+    // Avoid `clip: true` on this rounded outer Rectangle: FemtoVG renders
+    // rounded clips into an offscreen GL_LINEAR FBO whose origin comes from
+    // the first painted descendant (not zero-size TouchArea/Empty), so an
+    // inset pill like `tools-y: 19px` shifts the entire stage onto a half
+    // physical pixel at 150% DPI. All stage content stays well inside the 10px
+    // corners; the inner rectangular `clip: true` below uses hardware scissor
+    // without allocating an FBO.
     init => {
         root.cover-resized(root.side);
     }
@@ -95,6 +101,15 @@ export component FullScreenPlayer inherits Rectangle {
             root.cover-resized(root.side);
         }
     }
+
+    // Rectangular hardware scissor keeps the cover drop-shadow inside the
+    // stage bounds without triggering FemtoVG's rounded-clip offscreen FBO.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        clip: true;
 
     // Keep clicks and wheel events away from the page underneath.
     TouchArea {
@@ -346,5 +361,6 @@ export component FullScreenPlayer inherits Rectangle {
         width: root.width;
         height: root.height;
         @children
+    }
     }
 }

@@ -140,6 +140,16 @@ export component NowPlayingPanel inherits Rectangle {
     border-color: Theme.border;
     clip: true;
 
+    // Anchor FemtoVG's rounded-clip layer origin at (0, 0) so inset children
+    // never shift the offscreen FBO onto a fractional physical pixel.
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 1phx;
+        height: 1phx;
+        background: Theme.panel;
+    }
+
     // Keep clicks and wheel events away from the page underneath.
     TouchArea {
         pointer-event(e) => {

@@ -245,6 +245,8 @@ export component IconButton inherits Rectangle {
     opacity: root.enabled ? 1 : 0.4;
 
     Icon {
+        x: round((parent.width - self.width) / 2 / 1phx) * 1phx;
+        y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
         kind: root.kind;
         width: root.icon-size;
         height: root.icon-size;

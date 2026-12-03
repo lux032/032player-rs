@@ -12,11 +12,11 @@ use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use super::m032::{self, Bind, GRID_SERIES, GRID_SERIES_ALBUMS, GRID_WORKS, PAGE_HOME};
 use super::{
     ALBUM_GRIDS, ARTIST_GRIDS, GRID_ALBUMS, GRID_ARTISTS, GRID_FAV_ALBUMS, GRID_FAV_ARTISTS,
-    GRID_PLAYLISTS, NP_COVER, PAGE_ALBUMS, PAGE_PLAYLISTS, QUEUE_COVER, RELEASE_GRID_IDS,
-    RELEASE_GRIDS, Route, Ui, album_sorts, artist_alias, artist_fact_rows, artist_refs,
-    artist_sorts, cards, exclusive_mode_index, format_loudness_summary, int, login_message,
-    playlist_sorts, query, repeat_index, row_index, server_host, to_image, track_row, track_rows,
-    track_sorts, transcode_options, with_ui,
+    GRID_PLAYLISTS, NP_COVER, PAGE_ALBUMS, PAGE_PLAYLISTS, QUEUE_COVER, QUEUE_COVER_RADIUS,
+    RELEASE_GRID_IDS, RELEASE_GRIDS, Route, Ui, album_sorts, artist_alias, artist_fact_rows,
+    artist_refs, artist_sorts, cards, exclusive_mode_index, format_loudness_summary, int,
+    login_message, playlist_sorts, query, repeat_index, round_image_corners, row_index,
+    server_host, to_image, track_row, track_rows, track_sorts, transcode_options, with_ui,
 };
 use crate::cards::{Card, image_key, key_path, physical_box};
 use crate::{
@@ -555,6 +555,7 @@ impl Ui {
         self.queue.set_vec(rows);
         *self.queue_paths.borrow_mut() = paths;
         // A cover fills every row of its album, now and on later updates.
+        let cover_radius = QUEUE_COVER_RADIUS * self.scale(w);
         for path in missing {
             let queue = self.queue.clone();
             let covers = self.queue_covers.clone();
@@ -566,12 +567,13 @@ impl Ui {
                 (QUEUE_COVER, QUEUE_COVER),
                 ArtworkFit::Contain,
                 move |image| {
-                    covers.borrow_mut().insert(path.clone(), image.clone());
+                    let rounded = round_image_corners(image, cover_radius);
+                    covers.borrow_mut().insert(path.clone(), rounded.clone());
                     for (i, p) in paths.borrow().iter().enumerate() {
                         if *p == path
                             && let Some(mut row) = queue.row_data(i)
                         {
-                            row.cover = image.clone();
+                            row.cover = rounded.clone();
                             queue.set_row_data(i, row);
                         }
                     }

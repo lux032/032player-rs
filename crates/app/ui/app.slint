@@ -906,6 +906,14 @@ export component AppWindow inherits Window {
         border-color: Theme.border;
         background: Theme.bg;
         clip: true;
+        // Anchor FemtoVG's rounded-clip layer origin at (0, 0).
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 1phx;
+            height: 1phx;
+            background: Theme.bg;
+        }
         LoginView {
             width: 100%;
             height: 100%;
@@ -932,6 +940,14 @@ export component AppWindow inherits Window {
         border-color: Theme.border;
         background: Theme.bg;
         clip: true;
+        // Anchor FemtoVG's rounded-clip layer origin at (0, 0).
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 1phx;
+            height: 1phx;
+            background: Theme.bg;
+        }
         Text {
             text: "正在连接服务器…";
             color: Theme.text-faint;
@@ -1214,6 +1230,15 @@ export component AppWindow inherits Window {
                 border-width: 1px;
                 border-color: Theme.border;
                 clip: true;
+                // Anchor FemtoVG's rounded-clip layer origin at (0, 0) so pages
+                // whose first painted child is inset cannot trigger subpixel blur.
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 1phx;
+                    height: 1phx;
+                    background: Theme.bg;
+                }
                 TouchArea {
                     pointer-event(e) => {
                         if e.kind == PointerEventKind.down {

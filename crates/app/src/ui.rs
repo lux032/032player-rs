@@ -96,6 +96,8 @@ const PAGE_DETAIL: i32 = 10;
 
 /// Queue thumbnails (logical px; matches the 48px full-screen stage cover).
 const QUEUE_COVER: f32 = 48.0;
+/// Corner radius baked into queue thumbnails (logical px; matches stage 7px).
+const QUEUE_COVER_RADIUS: f32 = 7.0;
 /// Decoded queue thumbnails kept in memory.
 const MAX_QUEUE_COVERS: usize = 128;
 /// Player bar cover (logical px).
@@ -770,6 +772,77 @@ pub(super) fn to_image(rgba: &Rgba) -> Image {
     Image::from_rgba8(buffer)
 }
 
+/// Applies an antialiased rounded-corner mask on a premultiplied RGBA buffer so
+/// queue covers keep smooth rounded corners without a Slint `clip: true`
+/// rounded-clip layer (which FemtoVG composites without pixel snapping) and
+/// without dark fringes when linearly downscaled.
+pub(super) fn round_image_corners(image: &Image, radius_px: f32) -> Image {
+    let Some(mut buffer) = image.to_rgba8_premultiplied() else {
+        return image.clone();
+    };
+    let width = buffer.width();
+    let height = buffer.height();
+    if width == 0 || height == 0 || !radius_px.is_finite() || radius_px <= 0.0 {
+        return image.clone();
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let (w, h) = (width as f32, height as f32);
+    let r = radius_px.min(w * 0.5).min(h * 0.5);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let reach = r.ceil() as u32 + 1;
+    let corner_x = reach.min(width.div_ceil(2));
+    let corner_y = reach.min(height.div_ceil(2));
+    let half_w = w * 0.5;
+    let half_h = h * 0.5;
+    let inner_x = half_w - r;
+    let inner_y = half_h - r;
+    let pixels = buffer.make_mut_slice();
+    let width_usize = width as usize;
+
+    let mask_pixel = |pixels: &mut [Rgba8Pixel], x: u32, y: u32| {
+        #[allow(clippy::cast_precision_loss)]
+        let qx = (x as f32 + 0.5 - half_w).abs() - inner_x;
+        #[allow(clippy::cast_precision_loss)]
+        let qy = (y as f32 + 0.5 - half_h).abs() - inner_y;
+        if qx <= 0.0 || qy <= 0.0 {
+            return;
+        }
+        let dist = qx.hypot(qy) - r;
+        let cov = (0.5 - dist).clamp(0.0, 1.0);
+        if cov >= 1.0 {
+            return;
+        }
+        let p = &mut pixels[y as usize * width_usize + x as usize];
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let scale = |ch: u8| (f32::from(ch) * cov).round().clamp(0.0, 255.0) as u8;
+        p.r = scale(p.r);
+        p.g = scale(p.g);
+        p.b = scale(p.b);
+        p.a = scale(p.a);
+    };
+
+    for dy in 0..corner_y {
+        let top_y = dy;
+        let bot_y = height - 1 - dy;
+        for dx in 0..corner_x {
+            let left_x = dx;
+            let right_x = width - 1 - dx;
+            mask_pixel(pixels, left_x, top_y);
+            if right_x != left_x {
+                mask_pixel(pixels, right_x, top_y);
+            }
+            if bot_y != top_y {
+                mask_pixel(pixels, left_x, bot_y);
+                if right_x != left_x {
+                    mask_pixel(pixels, right_x, bot_y);
+                }
+            }
+        }
+    }
+
+    Image::from_rgba8_premultiplied(buffer)
+}
+
 fn login_message(failure: &LoginFailure) -> String {
     match failure {
         LoginFailure::CredentialsRequired => "API Token 和媒体凭据都必须填写".into(),
@@ -1025,5 +1098,30 @@ mod shell_tests {
             track_list(TrackListId::ArtistCredits),
             TrackList::ArtistCredits
         );
+    }
+
+    #[test]
+    fn round_image_corners_masks_outer_corners_and_preserves_center() {
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(16, 16);
+        for p in buf.make_mut_slice() {
+            *p = Rgba8Pixel::new(200, 120, 80, 255);
+        }
+        let rounded = round_image_corners(&Image::from_rgba8(buf), 5.0);
+        let out = rounded
+            .to_rgba8_premultiplied()
+            .expect("premultiplied rgba8 buffer");
+        let px = out.as_slice();
+        // Extreme corners are cleared symmetrically.
+        for &(x, y) in &[(0, 0), (15, 0), (0, 15), (15, 15)] {
+            assert_eq!(px[y * 16 + x], Rgba8Pixel::new(0, 0, 0, 0));
+        }
+        // Center and mid-edges stay untouched.
+        for &(x, y) in &[(8, 8), (8, 0), (0, 8), (15, 8), (8, 15)] {
+            assert_eq!(px[y * 16 + x], Rgba8Pixel::new(200, 120, 80, 255));
+        }
+        // Every pixel satisfies the premultiplied invariant (RGB <= A).
+        for p in px {
+            assert!(p.r <= p.a && p.g <= p.a && p.b <= p.a);
+        }
     }
 }
