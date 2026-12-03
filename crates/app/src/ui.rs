@@ -1036,8 +1036,8 @@ fn moved_away(cur: f32, prev: f32, target: f32) -> bool {
 #[cfg(test)]
 mod shell_tests {
     use super::{
-        BoundedCache, GRIDS, RELEASE_GRID_IDS, RELEASE_GRIDS, grid_index, moved_away, server_host,
-        thousands, track_list,
+        BoundedCache, GRIDS, Image, RELEASE_GRID_IDS, RELEASE_GRIDS, Rgba8Pixel, SharedPixelBuffer,
+        grid_index, moved_away, round_image_corners, server_host, thousands, track_list,
     };
     use crate::{GridId, TrackListId};
     use client_core::TrackList;
