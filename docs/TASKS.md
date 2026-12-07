@@ -7,7 +7,7 @@
 
 - **v0.2.40 正式版构建已安排**：修复 Windows 无边框窗口最小化再恢复时全部专辑封面先模糊再清晰、以及最小化期间切歌导致右侧「正在播放」栏大封面永久模糊的缺陷 - 在 `window_chrome.rs` 针对 Windows 原生最小化态拦截伪 `Resized`/`ScaleFactorChanged` 并在还原时按实时显示器 DPI 核对同步，为 `record_window`/`check_scale` 补齐实时最小化态判断、为 `CardGridModel::set_layout` 增加非正尺寸保护，同时修复全仓库 7 个 `.slint` 文件中 10 个初始 `running: false` 却裸调 `.restart()` 的 Slint `Timer` 空操作问题（覆盖右侧/全屏/主页封面重载、顶栏双击最大化及各页面防抖输入）。正式安装包由 `v0.2.40` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.40 。
 - [x] 修复最小化布局塌缩与全仓库 Slint `Timer.restart()` 空操作 [app]（`fix-minimized-artwork-blur`）：在 `crates/app/src/window_chrome.rs` 拦截 Windows 最小化态伪 `Resized`/`ScaleFactorChanged` 并提供 `is_minimized` 与还原实时显示器 DPI 核对，`ui.rs`/`events.rs` 跳过最小化态几何记录与 DPI 重载，`cards.rs` 忽略非正/非有限布局尺寸；修复 `app.slint`、`fullscreen.slint`、`home.slint`、`title_bar.slint`、`library.slint`、`m032_pages.slint`、`settings.slint` 共 10 个 `Timer`（13 处 `.restart()` 调用）先设 `.running = true` 再 `.restart()`。
-- [ ] **[Win]** 实机验证 `v0.2.40` 最小化恢复与定时器修复（详见 `openspec/changes/fix-minimized-artwork-blur/tasks.md`）：专辑页最小化超过 1 秒后还原首帧直接清晰无闪烁；最小化期间切歌后还原右侧大封面清晰；缩放窗口/拖动右栏后大封面按新尺寸重载；双击顶栏空白区与搜索输入防抖正常；最小化后经托盘退出再启动窗口几何正常恢复。
+- [x] **[Win]** 实机验证 `v0.2.40` 最小化恢复与定时器修复（详见 `openspec/changes/archive/2026-12-07-fix-minimized-artwork-blur/tasks.md`）：专辑页最小化超过 1 秒后还原首帧直接清晰无闪烁；最小化期间切歌后还原右侧大封面清晰；缩放窗口/拖动右栏后大封面按新尺寸重载；双击顶栏空白区与搜索输入防抖正常；最小化后经托盘退出再启动窗口几何正常恢复（已于 `v0.2.40` 实机验证通过）。
 
 ### 2026-12-03
 

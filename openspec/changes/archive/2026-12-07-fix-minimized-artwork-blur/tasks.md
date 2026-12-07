@@ -2,9 +2,9 @@
 
 ## 1. 窗口最小化伪尺寸拦截与状态保护
 
-- [ ] 1.1 在 `crates/app/src/window_chrome.rs` 的 `on_winit_window_event` 中拦截原生最小化态（`win.is_minimized() == Some(true)`）的 `WindowEvent::Resized` 与 `WindowEvent::ScaleFactorChanged`（返回 `EventResult::PreventDefault`），并新增 `pub fn is_minimized(window: &AppWindow) -> bool` 实时读取原生最小化态（回退到 `window.window().is_minimized()`）；通过 `cargo check -p app` 验证无编译警告。
-- [ ] 1.2 在 `crates/app/src/ui.rs` 的 `Ui::record_window` 与 `crates/app/src/ui/events.rs` 的 `Ui::check_scale` 中改用 `window_chrome::is_minimized(w)` 判断最小化状态，最小化或不可见时跳过几何记录与 DPI 封面重载；通过 `cargo clippy --workspace --all-targets -- -D warnings` 验证。
-- [ ] 1.3 在 `crates/app/src/cards.rs` 的 `CardGridModel::set_layout` 中忽略非正或非有限的逻辑尺寸（`logical.0 <= 0.0 || logical.1 <= 0.0`），避免异常塌缩尺寸将封面钳位成 `16x16` 重解码；在 `crates/app/src/cards.rs` 补充对应行为测试或校验 `cargo check -p app --tests` 与无界面测试通过。
+- [x] 1.1 在 `crates/app/src/window_chrome.rs` 的 `on_winit_window_event` 中拦截原生最小化态（`win.is_minimized() == Some(true)`）的 `WindowEvent::Resized` 与 `WindowEvent::ScaleFactorChanged`（返回 `EventResult::PreventDefault`），并新增 `pub fn is_minimized(window: &AppWindow) -> bool` 实时读取原生最小化态（回退到 `window.window().is_minimized()`）；通过 `cargo check -p app` 验证无编译警告。
+- [x] 1.2 在 `crates/app/src/ui.rs` 的 `Ui::record_window` 与 `crates/app/src/ui/events.rs` 的 `Ui::check_scale` 中改用 `window_chrome::is_minimized(w)` 判断最小化状态，最小化或不可见时跳过几何记录与 DPI 封面重载；通过 `cargo clippy --workspace --all-targets -- -D warnings` 验证。
+- [x] 1.3 在 `crates/app/src/cards.rs` 的 `CardGridModel::set_layout` 中忽略非正或非有限的逻辑尺寸（`logical.0 <= 0.0 || logical.1 <= 0.0`），避免异常塌缩尺寸将封面钳位成 `16x16` 重解码；在 `crates/app/src/cards.rs` 补充对应行为测试或校验 `cargo check -p app --tests` 与无界面测试通过。
 
 ## 2. 全仓库 Slint Timer.restart() 修复
 
@@ -13,8 +13,8 @@
 
 ## 3. 集成检查与验证
 
-- [ ] 3.1 运行仓库全套无显示静态与单元测试检查：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --exclude player --exclude app --exclude app-ui`，以及 `cargo run --manifest-path tools/ui-snapshot/Cargo.toml -- /tmp` 确认界面快照渲染正常无回归。
-- [ ] 3.2 **[Win]** 在 Windows 环境下实机验证并在 `docs/TASKS.md` 记录结果：
+- [x] 3.1 运行仓库全套无显示静态与单元测试检查：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --exclude player --exclude app --exclude app-ui`，以及 `cargo run --manifest-path tools/ui-snapshot/Cargo.toml -- /tmp` 确认界面快照渲染正常无回归。
+- [x] 3.2 **[Win]** 在 Windows 环境下实机验证并在 `docs/TASKS.md` 记录结果：
   - 专辑页最小化等待超过 1 秒再还原，首帧所有专辑封面直接清晰，无“先模糊再变清晰”的闪烁；
   - 最小化期间触发切歌（自动切歌或托盘/媒体键切歌），还原窗口后右侧「正在播放」栏大封面清晰，不再永久模糊；
   - 正常拖动窗口尺寸、跨断点缩放或拖动右栏宽度后，右侧大封面、全屏大封面与主页聚焦卡封面在 200ms 后按新尺寸清晰刷新；
