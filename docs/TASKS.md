@@ -3,7 +3,13 @@
 当前里程碑的细粒度任务。完成打勾；需要在 Windows 上验证的标 **[Win]**。
 里程碑定义见 `PLAN.md`，功能条目见 `FEATURES.md`。
 
-## 当前状态（2026-12-03）
+## 当前状态（2026-12-07）
+
+- **v0.2.40 正式版构建已安排**：修复 Windows 无边框窗口最小化再恢复时全部专辑封面先模糊再清晰、以及最小化期间切歌导致右侧「正在播放」栏大封面永久模糊的缺陷 - 在 `window_chrome.rs` 针对 Windows 原生最小化态拦截伪 `Resized`/`ScaleFactorChanged` 并在还原时按实时显示器 DPI 核对同步，为 `record_window`/`check_scale` 补齐实时最小化态判断、为 `CardGridModel::set_layout` 增加非正尺寸保护，同时修复全仓库 7 个 `.slint` 文件中 10 个初始 `running: false` 却裸调 `.restart()` 的 Slint `Timer` 空操作问题（覆盖右侧/全屏/主页封面重载、顶栏双击最大化及各页面防抖输入）。正式安装包由 `v0.2.40` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.40 。
+- [x] 修复最小化布局塌缩与全仓库 Slint `Timer.restart()` 空操作 [app]（`fix-minimized-artwork-blur`）：在 `crates/app/src/window_chrome.rs` 拦截 Windows 最小化态伪 `Resized`/`ScaleFactorChanged` 并提供 `is_minimized` 与还原实时显示器 DPI 核对，`ui.rs`/`events.rs` 跳过最小化态几何记录与 DPI 重载，`cards.rs` 忽略非正/非有限布局尺寸；修复 `app.slint`、`fullscreen.slint`、`home.slint`、`title_bar.slint`、`library.slint`、`m032_pages.slint`、`settings.slint` 共 10 个 `Timer`（13 处 `.restart()` 调用）先设 `.running = true` 再 `.restart()`。
+- [ ] **[Win]** 实机验证 `v0.2.40` 最小化恢复与定时器修复（详见 `openspec/changes/fix-minimized-artwork-blur/tasks.md`）：专辑页最小化超过 1 秒后还原首帧直接清晰无闪烁；最小化期间切歌后还原右侧大封面清晰；缩放窗口/拖动右栏后大封面按新尺寸重载；双击顶栏空白区与搜索输入防抖正常；最小化后经托盘退出再启动窗口几何正常恢复。
+
+### 2026-12-03
 
 - **v0.2.39 正式版构建已安排**：彻底根治 125% / 150% / 175% DPI 下全屏播放页（尤其右侧「接下来播放」文字、图标与小封面）垂直发虚的底层原因 - 移除 `FullScreenPlayer` 外层圆角 `clip: true`（避免 FemtoVG 因空 `TouchArea` 忽略后将离屏 FBO 原点落到顶部 `tools-y: 19px` -> 150% 下 `28.5phx` 半像素导致整个全屏页 50/50 垂直平均），改用无圆角内层矩形硬件裁剪，并给 `NowPlayingPanel`/`pages`/登录壳层补上 `(0,0)` `1phx` 实色锚点；队列小封面改为 Rust 预乘 RGBA 预切抗锯齿圆角（`round_image_corners`）并移除每行封面 `clip: true`，同步对齐图标居中、分隔条/尾卡行高与整数字号。正式安装包由 `v0.2.39` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.39 。
 - [x] 彻底修复全屏舞台离屏 FBO 原点偏移与队列封面模糊 [app]：移除 `fullscreen.slint` 外层圆角 `clip: true` 并改用内层矩形硬件 scissor、对齐 `pad-x`/`tools-x`/`tools-y`；为 `nowplaying.slint` 与 `app.slint` 中仍保留圆角 `clip: true` 的画布添加 `(0,0)` `1phx` 实色锚点；在 `crates/app/src/ui.rs` 新增预乘 RGBA 圆角裁剪 `round_image_corners`（含单测）并在 `events.rs` 预切队列封面、移除 `queue_lyrics.slint` 每行封面 `clip: true`，同步对齐 `IconButton`/`AutoContinueToggle` 图标居中、分隔条/尾卡行高与队列整数字号。
