@@ -34,6 +34,16 @@ pub fn image_key(path: &str, (width, height): ImageBox, fit: ArtworkFit) -> Stri
     format!("{prefix}{width}x{height}|{path}")
 }
 
+/// Returns whether a layout report carries usable positive dimensions and scale.
+fn is_valid_layout(logical: (f32, f32), scale: f32) -> bool {
+    logical.0.is_finite()
+        && logical.1.is_finite()
+        && scale.is_finite()
+        && logical.0 > 0.0
+        && logical.1 > 0.0
+        && scale > 0.0
+}
+
 /// Physical box of a `width` x `height` logical one at `scale`.
 pub fn physical_box(width: f32, height: f32, scale: f32) -> ImageBox {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -294,6 +304,9 @@ impl CardGridModel {
     ///
     /// `logical` is the cover box (width, height) in logical px.
     pub fn set_layout(self: &Rc<Self>, columns: usize, logical: (f32, f32), scale: f32) {
+        if !is_valid_layout(logical, scale) {
+            return;
+        }
         self.logical.set(logical);
         let columns = columns.max(1);
         let px = physical_box(logical.0.max(16.0), logical.1.max(16.0), scale);
@@ -542,5 +555,20 @@ impl Model for CardGridModel {
 
     fn model_tracker(&self) -> &dyn ModelTracker {
         &self.notify
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_positive_or_non_finite_layouts() {
+        assert!(is_valid_layout((200.0, 200.0), 1.5));
+        assert!(!is_valid_layout((0.0, 200.0), 1.5));
+        assert!(!is_valid_layout((-48.0, -48.0), 1.0));
+        assert!(!is_valid_layout((200.0, f32::NAN), 1.0));
+        assert!(!is_valid_layout((200.0, 200.0), 0.0));
+        assert!(!is_valid_layout((200.0, 200.0), f32::INFINITY));
     }
 }

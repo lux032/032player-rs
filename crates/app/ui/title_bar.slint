@@ -308,6 +308,7 @@ export component TitleBar inherits Rectangle {
                     } else {
                         self.last-click-x = self.mouse-x;
                         self.last-click-y = self.mouse-y;
+                        dbl-timer.running = true;
                         dbl-timer.restart();
                     }
                 }

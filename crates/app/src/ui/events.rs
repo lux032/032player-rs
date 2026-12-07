@@ -613,6 +613,9 @@ impl Ui {
     }
 
     pub(super) fn check_scale(&self, w: &AppWindow) {
+        if !w.window().is_visible() || crate::window_chrome::is_minimized(w) {
+            return;
+        }
         let scale = self.scale(w);
         if (scale - self.last_scale.replace(scale)).abs() < f32::EPSILON {
             return;

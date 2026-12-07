@@ -499,6 +499,7 @@ export component HomePage inherits Flickable {
     property <length> hero-art: root.tier == 2 ? 340px : root.tier == 1 ? 252px : 220px;
     property <bool> hero-wide: root.tier == 2 && root.content-w >= root.hero-art + 520px + 88px + 380px;
     changed hero-art => {
+        hero-timer.running = true;
         hero-timer.restart();
     }
     // Reload the art once the resize settles.

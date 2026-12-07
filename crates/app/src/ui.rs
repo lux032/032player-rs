@@ -653,7 +653,7 @@ impl Ui {
     /// the ones it had before maximizing.
     fn record_window(&self, w: &AppWindow) {
         let win = w.window();
-        if !win.is_visible() || win.is_minimized() {
+        if !win.is_visible() || crate::window_chrome::is_minimized(w) {
             return;
         }
         let mut state = self.window_state.get();

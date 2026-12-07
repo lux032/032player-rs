@@ -462,6 +462,7 @@ export component SettingsView inherits Rectangle {
                             }
                         }
                         edited => {
+                            hosts-debounce.running = true;
                             hosts-debounce.restart();
                         }
                         accepted => {

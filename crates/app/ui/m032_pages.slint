@@ -113,6 +113,7 @@ export component WorksPage inherits VerticalLayout {
                 placeholder: "原文、译名、假名或罗马音…";
                 text <=> root.search;
                 edited => {
+                    debounce.running = true;
                     debounce.restart();
                 }
                 accepted => {
@@ -189,6 +190,7 @@ export component SeriesPage inherits VerticalLayout {
                 placeholder: "系列名或成员名…";
                 text <=> root.search;
                 edited => {
+                    debounce.running = true;
                     debounce.restart();
                 }
                 accepted => {
@@ -980,6 +982,7 @@ export component LyricsSearchDialog inherits Rectangle {
                     label: "歌曲名";
                     text <=> LyricsSearch.name;
                     edited => {
+                        debounce.running = true;
                         debounce.restart();
                     }
                     accepted => {
@@ -991,6 +994,7 @@ export component LyricsSearchDialog inherits Rectangle {
                     label: "艺人";
                     text <=> LyricsSearch.artist;
                     edited => {
+                        debounce.running = true;
                         debounce.restart();
                     }
                     accepted => {

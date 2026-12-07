@@ -91,6 +91,7 @@ export component FullScreenPlayer inherits Rectangle {
         root.cover-resized(root.side);
     }
     changed side => {
+        resize-timer.running = true;
         resize-timer.restart();
     }
     resize-timer := Timer {

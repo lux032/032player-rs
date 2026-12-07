@@ -137,6 +137,7 @@ export component ListToolbar inherits HorizontalLayout {
         height: 40px;
         text <=> root.search;
         edited => {
+            debounce.running = true;
             debounce.restart();
         }
         accepted => {
@@ -183,6 +184,7 @@ export component ListToolbar inherits HorizontalLayout {
             placeholder: "起始年";
             text <=> root.year-from;
             edited => {
+                debounce.running = true;
                 debounce.restart();
             }
         }
@@ -199,6 +201,7 @@ export component ListToolbar inherits HorizontalLayout {
             placeholder: "结束年";
             text <=> root.year-to;
             edited => {
+                debounce.running = true;
                 debounce.restart();
             }
         }

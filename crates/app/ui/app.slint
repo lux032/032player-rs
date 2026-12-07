@@ -642,6 +642,7 @@ export component AppWindow inherits Window {
     }
     callback np-art-changed();
     changed np-art-side => {
+        art-timer.running = true;
         art-timer.restart();
     }
     art-timer := Timer {
@@ -3018,6 +3019,7 @@ export component AppWindow inherits Window {
             if !root.logged-in || root.full-open || root.dialog != DialogKind.none {
                 return;
             }
+            top-search-debounce.running = true;
             top-search-debounce.restart();
         }
         search-accepted => {

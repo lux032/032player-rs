@@ -61,6 +61,17 @@ pub fn install(window: &AppWindow) {
     let weak = window.as_weak();
     window.on_window_minimize(move || {
         if let Some(w) = weak.upgrade() {
+            // On Windows we suppress minimized `Resized` events, which can
+            // leave Slint's cached `minimized` flag stale; invoke `winit`
+            // directly there. On Linux/Wayland (`is_minimized() == None`),
+            // keep using Slint's setter so its cached fallback state updates.
+            #[cfg(windows)]
+            if w.window()
+                .with_winit_window(|win| win.set_minimized(true))
+                .is_some()
+            {
+                return;
+            }
             w.window().set_minimized(true);
         }
     });
@@ -95,8 +106,24 @@ pub fn install(window: &AppWindow) {
                         }
                         slint_win.with_winit_window(|win| sync_from_winit(win, &w, None));
                     }
-                    winit::event::WindowEvent::Resized(_)
-                    | winit::event::WindowEvent::ScaleFactorChanged { .. } => {
+                    winit::event::WindowEvent::Resized(_) => {
+                        #[cfg(windows)]
+                        if is_winit_minimized(slint_win) {
+                            return EventResult::PreventDefault;
+                        }
+                        #[cfg(windows)]
+                        sync_scale_factor_if_needed(slint_win);
+                        slint_win.with_winit_window(|win| {
+                            if sync_maximized_state(win, &w) {
+                                apply_platform_chrome(win, &w, None);
+                            }
+                        });
+                    }
+                    winit::event::WindowEvent::ScaleFactorChanged { .. } => {
+                        #[cfg(windows)]
+                        if is_winit_minimized(slint_win) {
+                            return EventResult::PreventDefault;
+                        }
                         slint_win.with_winit_window(|win| {
                             if sync_maximized_state(win, &w) {
                                 apply_platform_chrome(win, &w, None);
@@ -127,16 +154,62 @@ pub fn sync(window: &AppWindow) {
     });
 }
 
+/// Returns whether the window is currently minimized, preferring the live
+/// native `winit` state (`IsIconic` on Windows) so callers stay accurate even
+/// when minimized `Resized` events are prevented before Slint updates its
+/// cached state.
+pub fn is_minimized(window: &AppWindow) -> bool {
+    let win = window.window();
+    win.with_winit_window(|w| w.is_minimized())
+        .flatten()
+        .unwrap_or_else(|| win.is_minimized())
+}
+
 /// Requests OS focus for the window (used by tray / second-instance activation)
 /// and refreshes synchronized chrome state.
 pub fn focus_and_sync(window: &AppWindow) {
     let weak = window.as_weak();
     window.window().with_winit_window(|win| {
+        if win.is_minimized().unwrap_or(false) {
+            win.set_minimized(false);
+        }
         win.focus_window();
         if let Some(w) = weak.upgrade() {
             sync_from_winit(win, &w, None);
         }
     });
+}
+
+#[cfg(windows)]
+fn is_winit_minimized(slint_win: &slint::Window) -> bool {
+    slint_win
+        .with_winit_window(|win| win.is_minimized().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+/// Re-applies the restored monitor's live scale factor if a
+/// `ScaleFactorChanged` event was suppressed while the window was minimized.
+/// Reads `current_monitor().scale_factor()` (live `MonitorFromWindow` +
+/// `GetDpiForMonitor`) rather than `win.scale_factor()`, because `winit`'s
+/// cached field can still hold the minimized off-screen DPI if `Resized`
+/// arrives before the restore `WM_DPICHANGED`.
+#[cfg(windows)]
+fn sync_scale_factor_if_needed(slint_win: &slint::Window) {
+    if std::env::var_os("SLINT_SCALE_FACTOR").is_some() {
+        return;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let live_scale = slint_win
+        .with_winit_window(|win| win.current_monitor().map(|m| m.scale_factor() as f32))
+        .flatten();
+    if let Some(scale_factor) = live_scale
+        && scale_factor > 0.0
+        && (scale_factor - slint_win.scale_factor()).abs() >= f32::EPSILON
+    {
+        let _ = slint_win.dispatch_event_with_result(
+            slint::platform::WindowEvent::ScaleFactorChanged { scale_factor },
+        );
+    }
 }
 
 /// Updates `window-maximized` from `winit` only while the window is not
