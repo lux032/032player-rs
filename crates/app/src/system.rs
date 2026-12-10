@@ -20,6 +20,8 @@ struct System {
     metadata: RefCell<Option<Metadata>>,
     #[cfg(windows)]
     tray: RefCell<Option<os::tray::Tray>>,
+    #[cfg(windows)]
+    tray_dark: Cell<bool>,
     has_track: Cell<bool>,
     track_id: Cell<Option<i64>>,
     paused: Cell<bool>,
@@ -65,13 +67,18 @@ pub fn install(window: &AppWindow, commander: Commander) {
         }
     };
 
+    #[cfg(windows)]
+    let initial_dark = crate::window_chrome::is_dark(window);
+
     let system = std::rc::Rc::new(System {
         window: window.as_weak(),
         commander,
         media: RefCell::new(media),
         metadata: RefCell::new(None),
         #[cfg(windows)]
-        tray: RefCell::new(tray()),
+        tray: RefCell::new(tray(initial_dark)),
+        #[cfg(windows)]
+        tray_dark: Cell::new(initial_dark),
         has_track: Cell::new(false),
         track_id: Cell::new(None),
         paused: Cell::new(true),
@@ -96,9 +103,18 @@ pub fn install(window: &AppWindow, commander: Commander) {
 }
 
 #[cfg(windows)]
-fn tray() -> Option<os::tray::Tray> {
+fn tray_icon_bytes(dark: bool) -> &'static [u8] {
+    if dark {
+        include_bytes!("../assets/tray.png")
+    } else {
+        include_bytes!("../assets/tray-light.png")
+    }
+}
+
+#[cfg(windows)]
+fn tray(dark: bool) -> Option<os::tray::Tray> {
     use os::tray::{Tray, TrayAction};
-    let icon = match client_core::decode(include_bytes!("../assets/tray.png"), 32, 32) {
+    let icon = match client_core::decode(tray_icon_bytes(dark), 32, 32) {
         Ok(icon) => icon,
         Err(e) => {
             tracing::warn!("tray icon: {e}");
@@ -125,6 +141,31 @@ fn tray() -> Option<os::tray::Tray> {
             None
         }
     }
+}
+
+/// Switches the Windows tray icon between the dark and light variants when
+/// the effective UI theme changes.
+#[cfg(windows)]
+pub fn sync_tray_theme(dark: bool) {
+    with_system(|s| {
+        if s.tray_dark.get() == dark {
+            return;
+        }
+        let tray_ref = s.tray.borrow();
+        let Some(tray) = tray_ref.as_ref() else {
+            return;
+        };
+        match client_core::decode(tray_icon_bytes(dark), 32, 32) {
+            Ok(icon) => {
+                if let Err(e) = tray.set_icon(icon.pixels.to_vec(), icon.width, icon.height) {
+                    tracing::warn!("tray icon update: {e}");
+                } else {
+                    s.tray_dark.set(dark);
+                }
+            }
+            Err(e) => tracing::warn!("tray icon: {e}"),
+        }
+    });
 }
 
 /// Shared close logic for both OS `on_close_requested` and custom title bar close.

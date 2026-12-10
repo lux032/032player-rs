@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="crates/app/assets/icon.png">
+    <source media="(prefers-color-scheme: light)" srcset="crates/app/assets/icon-light.png">
+    <img src="crates/app/assets/icon.png" alt="032player-rs" width="128" height="128">
+  </picture>
+</p>
+
 # 032player-rs
 
 [032 Music Server](https://github.com/lux032/032music-server) 的原生桌面客户端。用 Rust 和 Slint 写界面，播放走进程内的 libmpv。

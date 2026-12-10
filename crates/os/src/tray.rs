@@ -87,4 +87,10 @@ impl Tray {
     pub fn set_tooltip(&self, text: &str) {
         let _ = self.icon.set_tooltip(Some(text));
     }
+
+    /// Updates the tray icon image (e.g. when switching light / dark theme).
+    pub fn set_icon(&self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(), String> {
+        let icon = Icon::from_rgba(rgba, width, height).map_err(|e| e.to_string())?;
+        self.icon.set_icon(Some(icon)).map_err(|e| e.to_string())
+    }
 }

@@ -14,6 +14,7 @@ on:
       - crates/app-ui/**
       - crates/app/ui/**
       - crates/app/assets/icon.png
+      - crates/app/assets/icon-light.png
       - rust-toolchain.toml
       - .github/workflows/cache-release.yml
   schedule:
@@ -106,13 +107,13 @@ jobs:
           path: |
             target/release/build/app-ui
             target/x86_64-pc-windows-msvc/release/build/app-ui
-          key: app-ui-win-release-v1-${{ steps.rust-env.outputs.hash }}-${{ hashFiles('crates/app-ui/**', 'crates/app/ui/**', 'crates/app/assets/icon.png') }}
+          key: app-ui-win-release-v1-${{ steps.rust-env.outputs.hash }}-${{ hashFiles('crates/app-ui/**', 'crates/app/ui/**', 'crates/app/assets/icon.png', 'crates/app/assets/icon-light.png') }}
       - name: Normalize app-ui input mtimes
         shell: pwsh
         run: |
           $t = [DateTime]::SpecifyKind([DateTime]'2020-01-01T00:00:00', [DateTimeKind]::Utc)
           Get-ChildItem -File -Recurse crates/app-ui, crates/app/ui | ForEach-Object { $_.LastWriteTimeUtc = $t }
-          Get-Item crates/app/assets/icon.png, Cargo.toml | ForEach-Object { $_.LastWriteTimeUtc = $t }
+          Get-Item crates/app/assets/icon.png, crates/app/assets/icon-light.png, Cargo.toml | ForEach-Object { $_.LastWriteTimeUtc = $t }
       - name: Cache libmpv
         id: libmpv-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

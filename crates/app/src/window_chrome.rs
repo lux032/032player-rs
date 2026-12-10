@@ -251,6 +251,19 @@ fn windows_border_color(dark: bool, active: bool) -> winit::platform::windows::C
     }
 }
 
+/// Returns whether the effective UI theme is currently dark.
+#[cfg(windows)]
+pub fn is_dark(app: &AppWindow) -> bool {
+    match app.get_theme_mode() {
+        1 => true,
+        2 => false,
+        _ => app
+            .window()
+            .with_winit_window(|win| win.theme() != Some(winit::window::Theme::Light))
+            .unwrap_or(true),
+    }
+}
+
 #[cfg(windows)]
 fn apply_platform_chrome(
     win: &winit::window::Window,
@@ -273,6 +286,7 @@ fn apply_platform_chrome(
         win.set_undecorated_shadow(true);
         win.set_border_color(Some(windows_border_color(dark, app.get_window_active())));
     }
+    crate::system::sync_tray_theme(dark);
 }
 
 #[cfg(not(windows))]

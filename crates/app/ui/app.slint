@@ -323,7 +323,7 @@ component ArtistTracksSection inherits VerticalLayout {
 
 export component AppWindow inherits Window {
     title: "032player";
-    icon: @image-url("../assets/icon.png");
+    icon: Theme.dark ? @image-url("../assets/icon.png") : @image-url("../assets/icon-light.png");
     no-frame: true;
     resize-border-width: (root.window-maximized || root.disable-client-resize) ? 0px : 4px;
     preferred-width: 1280px;
