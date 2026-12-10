@@ -3,7 +3,13 @@
 当前里程碑的细粒度任务。完成打勾；需要在 Windows 上验证的标 **[Win]**。
 里程碑定义见 `PLAN.md`，功能条目见 `FEATURES.md`。
 
-## 当前状态（2026-12-07）
+## 当前状态（2026-12-10）
+
+- **v0.2.41 正式版构建已安排**：统一启用「0·3·2 律动」品牌图标体系并支持浅/深色自适应 - 替换全套 `.ico`/应用图标/托盘图标并新增浅色变体 `icon-light.png` 与 `tray-light.png`，在 `app.slint` 中让窗口与标题栏图标随 `Theme.dark` 动态切换，在 `crates/os/src/tray.rs`、`window_chrome.rs` 与 `system.rs` 中接入 Windows 系统托盘按当前有效主题初始化与实时更新，同步为 `README.md` 添加深浅自适应 Logo 并更新工作流 `app-ui` 缓存键。正式安装包由 `v0.2.41` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.41 。
+- [x] 统一「0·3·2 律动」应用与托盘图标并支持浅/深色切换 [app, os]：替换 `crates/app/assets/{icon.ico,icon.png,tray.png}` 并新增 `icon-light.png`/`tray-light.png`；`app.slint` 绑定 `Theme.dark` 切换应用/标题栏图标；`os::tray::Tray::set_icon` 与 `window_chrome`/`system` 联动更新 Windows 托盘图标；同步补齐 CI/Release 工作流 `app-ui` 缓存键。
+- [ ] **[Win]** 实机验证 `v0.2.41` 新图标与浅/深色切换：确认安装包、桌面快捷方式、任务栏、标题栏及系统托盘均显示新「0·3·2 律动」图标，且在设置页或系统深浅色切换时标题栏与托盘图标同步更新。
+
+### 2026-12-07
 
 - **v0.2.40 正式版构建已安排**：修复 Windows 无边框窗口最小化再恢复时全部专辑封面先模糊再清晰、以及最小化期间切歌导致右侧「正在播放」栏大封面永久模糊的缺陷 - 在 `window_chrome.rs` 针对 Windows 原生最小化态拦截伪 `Resized`/`ScaleFactorChanged` 并在还原时按实时显示器 DPI 核对同步，为 `record_window`/`check_scale` 补齐实时最小化态判断、为 `CardGridModel::set_layout` 增加非正尺寸保护，同时修复全仓库 7 个 `.slint` 文件中 10 个初始 `running: false` 却裸调 `.restart()` 的 Slint `Timer` 空操作问题（覆盖右侧/全屏/主页封面重载、顶栏双击最大化及各页面防抖输入）。正式安装包由 `v0.2.40` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.40 。
 - [x] 修复最小化布局塌缩与全仓库 Slint `Timer.restart()` 空操作 [app]（`fix-minimized-artwork-blur`）：在 `crates/app/src/window_chrome.rs` 拦截 Windows 最小化态伪 `Resized`/`ScaleFactorChanged` 并提供 `is_minimized` 与还原实时显示器 DPI 核对，`ui.rs`/`events.rs` 跳过最小化态几何记录与 DPI 重载，`cards.rs` 忽略非正/非有限布局尺寸；修复 `app.slint`、`fullscreen.slint`、`home.slint`、`title_bar.slint`、`library.slint`、`m032_pages.slint`、`settings.slint` 共 10 个 `Timer`（13 处 `.restart()` 调用）先设 `.running = true` 再 `.restart()`。
