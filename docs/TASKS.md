@@ -3,7 +3,16 @@
 当前里程碑的细粒度任务。完成打勾；需要在 Windows 上验证的标 **[Win]**。
 里程碑定义见 `PLAN.md`，功能条目见 `FEATURES.md`。
 
-## 当前状态（2026-12-10）
+## 当前状态（2026-12-21）
+
+- **v0.2.42 正式版构建已安排**：新增专辑详情页收藏单曲筛选功能（`album-favorite-track-filter`） - 在专辑曲目列顶部提供 `全部 N` / `已收藏 M` 分段筛选栏、筛选首数与时长统计及零收藏占位禁用态，在 `client-core` 维护单次筛选会话与原地软保留防误触（`soft_kept`）、跨入口收藏同步及按曲目 ID 派发的所见即所播（头部 `播放收藏 (N)` / 随机 / 双击 / 队列 / 歌单 / 多碟 `Disc N` 播放均仅作用于有效收藏单曲），并在 `app` 侧缓存预索引的 `AlbumWorks` 关联作品以在切换筛选后保留 `◆ OP / ED` 徽章与海报预览。正式安装包由 `v0.2.42` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.42 。
+- [x] 专辑详情页收藏单曲筛选 [core, app]（`album-favorite-track-filter`）：在专辑详情页曲目列顶部新增分段筛选栏（`全部 N` / `已收藏 M`、0 首收藏占位禁用、筛选态统计首数与时长及「显示全部」恢复入口）；在 `client-core` 维护 `OpenAlbumTracks` 与原地防误触软保留集合（`soft_kept`），支持跨入口收藏同步与所见即所播（头部「播放收藏 (N)」/ 随机 / 双击 / 加入队列 / 添加到歌单 / 新建歌单 / 多碟 `Disc N` 播放均仅作用于有效收藏单曲）；在 `app/src/ui/m032.rs` 缓存 `AlbumWorks` 关联作品与海报并在切换筛选时自动回填 `◆ OP / ED` 徽章；补齐 `client-core` 流程单测、`app` 缓存回填单测与 `ui-snapshot` 宽窄屏深浅色回归截图。
+- [ ] **[Win]** 实机验证 `v0.2.42` 专辑详情页收藏单曲筛选：
+  - 单碟与多碟专辑进入后默认「全部」，切换到「已收藏」时仅显示收藏单曲、无收藏碟片自动隐藏，头部按钮更新为「播放收藏 (N)」且播放 / 随机 / 双击 / 加入队列 / 添加到歌单 / `Disc N` 播放均只作用于有效收藏单曲；
+  - 在「已收藏」中取消某首单曲收藏时该行原地保留变暗并带「已取消收藏」标记，可原地再点红心撤销，且顶部计数和批量播放立即排除该曲，切回「全部」再进后移除；
+  - 在播放条或右侧栏切换同专辑曲目收藏时当前专辑筛选栏与列表实时同步；反复切换筛选后曲目行 `◆ OP / ED` 胶囊与悬停作品卡不丢失；0 首收藏专辑占位禁用不跳动；窄屏「曲目 / 信息」页签与深浅主题显示正常。
+
+### 2026-12-10
 
 - **v0.2.41 正式版构建已安排**：统一启用「0·3·2 律动」品牌图标体系并支持浅/深色自适应 - 替换全套 `.ico`/应用图标/托盘图标并新增浅色变体 `icon-light.png` 与 `tray-light.png`，在 `app.slint` 中让窗口与标题栏图标随 `Theme.dark` 动态切换，在 `crates/os/src/tray.rs`、`window_chrome.rs` 与 `system.rs` 中接入 Windows 系统托盘按当前有效主题初始化与实时更新，同步为 `README.md` 添加深浅自适应 Logo 并更新工作流 `app-ui` 缓存键。正式安装包由 `v0.2.41` 标签触发 Release 工作流生成，发布地址：https://github.com/lux032/032player-rs/releases/tag/v0.2.41 。
 - [x] 统一「0·3·2 律动」应用与托盘图标并支持浅/深色切换 [app, os]：替换 `crates/app/assets/{icon.ico,icon.png,tray.png}` 并新增 `icon-light.png`/`tray-light.png`；`app.slint` 绑定 `Theme.dark` 切换应用/标题栏图标；`os::tray::Tray::set_icon` 与 `window_chrome`/`system` 联动更新 Windows 托盘图标；同步补齐 CI/Release 工作流 `app-ui` 缓存键。
