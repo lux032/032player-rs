@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use client_core::{
     AlbumFilter, AlbumSort, AudioDevice, Command, CoreConfig, CoreHandle, DetailView, Engine,
-    EngineEvent, Event, FavoriteKind, MemorySecrets, Settings, SortOrder, TrackFilter, TrackList,
-    TrackSort, TrackSource, Transcode,
+    EngineEvent, Event, FavoriteKind, MemorySecrets, QueuePosition, Settings, SortOrder,
+    TrackFilter, TrackList, TrackSort, TrackSource, Transcode,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, method, path, query_param};
@@ -1060,5 +1060,635 @@ async fn move_playlist_item_retries_once_on_conflict() {
         )
     });
     assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    h.shutdown().await;
+}
+
+fn album_track(id: i64, title: &str, disc: i32, duration_millis: i64, favorite: bool) -> Value {
+    json!({
+        "id": id,
+        "title": title,
+        "artist": "歌手",
+        "album": "多碟原声集",
+        "albumId": 20,
+        "artists": [{ "id": 5, "name": "歌手" }],
+        "discNumber": disc,
+        "trackNumber": id,
+        "durationMillis": duration_millis,
+        "isFavorite": favorite,
+        "streamUrl": format!("/api/v1/tracks/{id}/stream"),
+        "codec": "flac",
+        "bitDepth": 16,
+        "sampleRate": 44100,
+    })
+}
+
+async fn mount_multi_disc_album(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/albums/20"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "album": {
+                "id": 20,
+                "title": "多碟原声集",
+                "trackCount": 6,
+                "discCount": 2,
+                "artists": [{ "id": 5, "name": "歌手" }],
+            },
+            "tracks": [
+                album_track(101, "D1-Fav-A", 1, 180_000, true),
+                album_track(102, "D1-Normal", 1, 120_000, false),
+                album_track(103, "D1-Fav-B", 1, 240_000, true),
+                album_track(106, "D1-Fav-C", 1, 60_000, true),
+                album_track(104, "D2-Fav-A", 2, 150_000, true),
+                album_track(105, "D2-Normal", 2, 90_000, false),
+            ],
+        })))
+        .mount(server)
+        .await;
+    for id in [101, 102, 103, 104, 105, 106] {
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/v1/tracks/{id}/favorite")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("/api/v1/tracks/{id}/favorite")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(server)
+            .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_favorites_filter_soft_keep_and_cross_entry_sync() {
+    let server = server().await;
+    mount_multi_disc_album(&server).await;
+
+    let h = Harness::start(&server, Settings::default()).await;
+    h.send(Command::OpenAlbum(20));
+    h.wait("initial album summary", |e| {
+        matches!(
+            e,
+            Event::AlbumFavoriteSummary {
+                album_id: 20,
+                total: 6,
+                favorite_count: 4,
+                favorite_duration,
+                ..
+            } if favorite_duration == "10:30"
+        )
+    });
+
+    // In all-tracks mode, toggling a favorite emits a lightweight summary without rebuilding rows.
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 101,
+        favorite: false,
+    });
+    h.wait("summary after unfavorite in all mode", |e| {
+        assert!(
+            !matches!(e, Event::AlbumTracks { .. }),
+            "all-tracks mode should not emit AlbumTracks"
+        );
+        matches!(
+            e,
+            Event::AlbumFavoriteSummary {
+                album_id: 20,
+                total: 6,
+                favorite_count: 3,
+                favorite_duration,
+                ..
+            } if favorite_duration == "7:30"
+        )
+    });
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 101,
+        favorite: true,
+    });
+    h.wait("summary restored", |e| {
+        matches!(
+            e,
+            Event::AlbumFavoriteSummary {
+                album_id: 20,
+                favorite_count: 4,
+                ..
+            }
+        )
+    });
+
+    // Enable favorites-only filter; stale album id is ignored.
+    h.send(Command::SetAlbumFavoritesOnly {
+        album_id: 999,
+        favorites_only: true,
+    });
+    h.send(Command::SetAlbumFavoritesOnly {
+        album_id: 20,
+        favorites_only: true,
+    });
+    let Event::AlbumTracks {
+        favorites_only,
+        favorite_count,
+        favorite_duration,
+        soft_removed_ids,
+        tracks,
+        ..
+    } = h.wait("filtered album tracks", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    })
+    else {
+        unreachable!()
+    };
+    assert!(favorites_only);
+    assert_eq!(favorite_count, 4);
+    assert_eq!(favorite_duration, "10:30");
+    assert!(soft_removed_ids.is_empty());
+    let ids: Vec<i64> = tracks.iter().map(|t| t.id).collect();
+    assert_eq!(ids, [101, 103, 106, 104]);
+
+    // Unfavoriting while filtered soft-keeps the row in place and decrements active count.
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 103,
+        favorite: false,
+    });
+    let Event::AlbumTracks {
+        favorite_count,
+        favorite_duration,
+        soft_removed_ids,
+        tracks,
+        ..
+    } = h.wait("soft-kept unfavorite", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    })
+    else {
+        unreachable!()
+    };
+    assert_eq!(favorite_count, 3);
+    assert_eq!(favorite_duration, "6:30");
+    assert_eq!(soft_removed_ids, [103]);
+    assert_eq!(
+        tracks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        [101, 103, 106, 104]
+    );
+
+    // Re-favoriting the soft-kept row restores it in place.
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 103,
+        favorite: true,
+    });
+    let Event::AlbumTracks {
+        favorite_count,
+        soft_removed_ids,
+        ..
+    } = h.wait("undo soft unfavorite", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    })
+    else {
+        unreachable!()
+    };
+    assert_eq!(favorite_count, 4);
+    assert!(soft_removed_ids.is_empty());
+
+    // Soft-unfavorite 103 and favorite 102 from another entry while filtered.
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 103,
+        favorite: false,
+    });
+    h.wait("soft unfavorite 103", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    });
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 102,
+        favorite: true,
+    });
+    let Event::AlbumTracks {
+        favorite_count,
+        soft_removed_ids,
+        tracks,
+        ..
+    } = h.wait("cross-entry favorite added", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    })
+    else {
+        unreachable!()
+    };
+    assert_eq!(favorite_count, 4);
+    assert_eq!(soft_removed_ids, [103]);
+    assert_eq!(
+        tracks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        [101, 102, 103, 106, 104]
+    );
+
+    // Toggling off and back on clears soft-kept rows.
+    h.send(Command::SetAlbumFavoritesOnly {
+        album_id: 20,
+        favorites_only: false,
+    });
+    h.wait("all tracks restored", |e| {
+        matches!(
+            e,
+            Event::AlbumTracks {
+                album_id: 20,
+                favorites_only: false,
+                tracks,
+                ..
+            } if tracks.len() == 6
+        )
+    });
+    h.send(Command::SetAlbumFavoritesOnly {
+        album_id: 20,
+        favorites_only: true,
+    });
+    let Event::AlbumTracks {
+        soft_removed_ids,
+        tracks,
+        ..
+    } = h.wait("re-filtered without soft-kept", |e| {
+        matches!(
+            e,
+            Event::AlbumTracks {
+                album_id: 20,
+                favorites_only: true,
+                ..
+            }
+        )
+    })
+    else {
+        unreachable!()
+    };
+    assert!(soft_removed_ids.is_empty());
+    assert_eq!(
+        tracks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        [101, 102, 106, 104]
+    );
+
+    // Opening another album resets filter state and emits its summary.
+    h.send(Command::OpenAlbum(10));
+    h.wait("other album summary", |e| {
+        matches!(
+            e,
+            Event::AlbumFavoriteSummary {
+                album_id: 10,
+                total: 3,
+                favorite_count: 0,
+                ..
+            }
+        )
+    });
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_favorites_filter_wysiwyg_playback_queue_playlist_and_discs() {
+    let server = server().await;
+    mount_multi_disc_album(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/playlists/3/items/append"))
+        .and(body_json(json!({ "trackIds": [101, 106] })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "added": 2 })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/playlists"))
+        .and(body_json(json!({
+            "name": "收藏精选",
+            "description": "",
+            "trackIds": [101, 106]
+        })))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({ "id": 19, "name": "收藏精选" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let h = Harness::start(&server, Settings::default()).await;
+    h.send(Command::OpenAlbum(20));
+    h.wait("album 20 loaded", |e| {
+        matches!(e, Event::AlbumFavoriteSummary { album_id: 20, .. })
+    });
+    h.send(Command::SetAlbumFavoritesOnly {
+        album_id: 20,
+        favorites_only: true,
+    });
+    h.wait("filtered 4 tracks", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    });
+
+    // Soft-unfavorite 103 (D1) and 104 (D2): visible = [101, 103*, 106, 104*], active = [101, 106].
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 103,
+        favorite: false,
+    });
+    h.wait("soft 103", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    });
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 104,
+        favorite: false,
+    });
+    h.wait("soft 104", |e| {
+        matches!(
+            e,
+            Event::AlbumTracks {
+                album_id: 20,
+                favorite_count: 2,
+                ..
+            }
+        )
+    });
+
+    // Header Play plays only active favorites [101, 106].
+    h.send(Command::Play(TrackSource::List(TrackList::Detail)));
+    assert_eq!(h.queue_titles(), ["D1-Fav-A", "D1-Fav-C"]);
+
+    // Header ShufflePlay shuffles only active favorites {101, 106}.
+    h.send(Command::ShufflePlay(TrackSource::List(TrackList::Detail)));
+    let mut shuffled = h.queue_titles();
+    shuffled.sort();
+    assert_eq!(shuffled, ["D1-Fav-A", "D1-Fav-C"]);
+
+    // Clicking active row index 2 (track 106, after soft-removed row 103) skips 103 and starts at 106.
+    h.send(Command::Play(TrackSource::Track(TrackList::Detail, 2)));
+    let Event::Queue { items, current } = h.wait("queue from active row", |e| {
+        matches!(e, Event::Queue { .. })
+    }) else {
+        unreachable!()
+    };
+    assert_eq!(
+        items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+        ["D1-Fav-A", "D1-Fav-C"]
+    );
+    assert_eq!(current, Some(1));
+
+    // Clicking soft-removed row index 1 (track 103) plays 103 and continues with active favorites.
+    h.send(Command::Play(TrackSource::Track(TrackList::Detail, 1)));
+    let Event::Queue { items, current } = h.wait("queue from soft-removed row", |e| {
+        matches!(e, Event::Queue { .. })
+    }) else {
+        unreachable!()
+    };
+    assert_eq!(
+        items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+        ["D1-Fav-A", "D1-Fav-B", "D1-Fav-C"]
+    );
+    assert_eq!(current, Some(1));
+
+    // Enqueue appends only active favorites [101, 106].
+    h.send(Command::Enqueue {
+        source: TrackSource::List(TrackList::Detail),
+        at: QueuePosition::Last,
+    });
+    assert_eq!(
+        h.queue_titles(),
+        ["D1-Fav-A", "D1-Fav-B", "D1-Fav-C", "D1-Fav-A", "D1-Fav-C"]
+    );
+
+    // AddToPlaylist & CreatePlaylist operate on active favorites only.
+    h.send(Command::AddToPlaylist {
+        playlist_id: 3,
+        source: TrackSource::List(TrackList::Detail),
+    });
+    h.wait(
+        "added favorites notice",
+        |e| matches!(e, Event::Notice(n) if n.contains("2")),
+    );
+    h.send(Command::CreatePlaylist {
+        name: "收藏精选".into(),
+        description: String::new(),
+        tracks: Some(TrackSource::List(TrackList::Detail)),
+    });
+    h.wait(
+        "created playlist notice",
+        |e| matches!(e, Event::Notice(n) if n.contains("收藏精选")),
+    );
+
+    // Multi-disc play: Disc 1 plays active favorites; Disc 2 has only soft-removed -> notice.
+    h.send(Command::PlayAlbumDisc(1));
+    assert_eq!(h.queue_titles(), ["D1-Fav-A", "D1-Fav-C"]);
+    h.send(Command::PlayAlbumDisc(2));
+    h.wait(
+        "empty disc notice",
+        |e| matches!(e, Event::Notice(n) if n.contains("当前碟片没有已收藏的曲目")),
+    );
+
+    // Unfavorite remaining tracks: CreatePlaylist with 0 active favorites emits notice instead of creating.
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 101,
+        favorite: false,
+    });
+    h.wait("soft 101", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    });
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 106,
+        favorite: false,
+    });
+    h.wait("soft 106 -> 0 active", |e| {
+        matches!(
+            e,
+            Event::AlbumTracks {
+                album_id: 20,
+                favorite_count: 0,
+                ..
+            }
+        )
+    });
+    h.send(Command::CreatePlaylist {
+        name: "不应创建".into(),
+        description: String::new(),
+        tracks: Some(TrackSource::List(TrackList::Detail)),
+    });
+    h.wait(
+        "no favorites notice",
+        |e| matches!(e, Event::Notice(n) if n.contains("没有已收藏的曲目")),
+    );
+
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_filter_races_nonfavorite_unfav_in_flight_mutation_and_close_session() {
+    let server = server().await;
+    mount_multi_disc_album(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/albums/21"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(200))
+                .set_body_json(json!({
+                    "album": {
+                        "id": 21,
+                        "title": "延迟加载专辑",
+                        "trackCount": 2,
+                        "discCount": 1,
+                        "artists": [{ "id": 5, "name": "歌手" }],
+                    },
+                    "tracks": [
+                        album_track(201, "Slow-A", 1, 180_000, false),
+                        album_track(202, "Slow-B", 1, 120_000, true),
+                    ],
+                })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/tracks/201/favorite"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    let h = Harness::start(&server, Settings::default()).await;
+
+    // 1. In-flight favorite mutation during slow album fetch is reconciled onto loaded album.
+    h.send(Command::OpenAlbum(21));
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 201,
+        favorite: true,
+    });
+    let Event::AlbumFavoriteSummary {
+        album_id: 21,
+        session: slow_session,
+        total,
+        favorite_count,
+        favorite_duration,
+    } = h.wait("reconciled slow album summary", |e| {
+        matches!(e, Event::AlbumFavoriteSummary { album_id: 21, .. })
+    })
+    else {
+        unreachable!()
+    };
+    assert_eq!(total, 2);
+    assert_eq!(favorite_count, 2);
+    assert_eq!(favorite_duration, "5:00");
+
+    // 2. Open album 20, enable filter, and verify duplicate unfavorite of hidden non-favorite 105
+    // does NOT insert 105 into soft_kept.
+    h.send(Command::OpenAlbum(20));
+    let Event::AlbumFavoriteSummary {
+        session: visit1_session,
+        ..
+    } = h.wait("album 20 visit 1", |e| {
+        matches!(e, Event::AlbumFavoriteSummary { album_id: 20, .. })
+    })
+    else {
+        unreachable!()
+    };
+    assert!(visit1_session > slow_session);
+
+    h.send(Command::SetAlbumFavoritesOnly {
+        album_id: 20,
+        favorites_only: true,
+    });
+    h.wait("filtered album 20", |e| {
+        matches!(e, Event::AlbumTracks { album_id: 20, .. })
+    });
+
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 105,
+        favorite: false,
+    });
+    h.wait("duplicate unfavorite event", |e| {
+        assert!(
+            !matches!(e, Event::AlbumTracks { .. }),
+            "unfavoriting an already non-favorite track must not soft-keep it"
+        );
+        matches!(
+            e,
+            Event::Favorite {
+                kind: FavoriteKind::Track,
+                id: 105,
+                favorite: false,
+            }
+        )
+    });
+
+    // 3. Row actions by track_id remain accurate even when track 102 is inserted ahead of 103.
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 102,
+        favorite: true,
+    });
+    h.wait("102 added to filtered list", |e| {
+        matches!(
+            e,
+            Event::AlbumTracks {
+                album_id: 20,
+                favorite_count: 5,
+                ..
+            }
+        )
+    });
+    h.send(Command::Play(TrackSource::AlbumTrack {
+        album_id: 20,
+        track_id: 103,
+    }));
+    let Event::Queue { items, current } =
+        h.wait("play by track id", |e| matches!(e, Event::Queue { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+        ["D1-Fav-A", "D1-Normal", "D1-Fav-B", "D1-Fav-C", "D2-Fav-A"]
+    );
+    assert_eq!(current, Some(2));
+
+    h.send(Command::AlbumTrackInfo {
+        album_id: 20,
+        track_id: 103,
+    });
+    h.wait(
+        "track info by id",
+        |e| matches!(e, Event::TrackInfo { title, .. } if title == "D1-Fav-B"),
+    );
+
+    // 4. Closing album detail drops core album state; later favorite edits emit no AlbumTracks.
+    h.send(Command::CloseAlbumDetail);
+    h.send(Command::SetFavorite {
+        kind: FavoriteKind::Track,
+        id: 101,
+        favorite: false,
+    });
+    h.wait("favorite after closing album", |e| {
+        assert!(
+            !matches!(
+                e,
+                Event::AlbumTracks { .. } | Event::AlbumFavoriteSummary { .. }
+            ),
+            "closed album session must not emit album filter events"
+        );
+        matches!(
+            e,
+            Event::Favorite {
+                kind: FavoriteKind::Track,
+                id: 101,
+                favorite: false,
+            }
+        )
+    });
+
+    // 5. Revisiting album 20 allocates a strictly newer monotonic session id.
+    h.send(Command::OpenAlbum(20));
+    let Event::AlbumFavoriteSummary {
+        session: visit2_session,
+        ..
+    } = h.wait("album 20 visit 2", |e| {
+        matches!(e, Event::AlbumFavoriteSummary { album_id: 20, .. })
+    })
+    else {
+        unreachable!()
+    };
+    assert!(visit2_session > visit1_session);
     h.shutdown().await;
 }

@@ -114,6 +114,9 @@ pub fn install(window: &AppWindow, commander: Commander, settings: &Settings) {
         now_large_key: RefCell::default(),
         detail_cover_key: RefCell::default(),
         detail: RefCell::default(),
+        album_fav_only: Cell::new(false),
+        album_session: Cell::new(None),
+        last_album_session: Cell::new(0),
         route: Cell::new(Route::Page(PAGE_ALBUMS)),
         history: RefCell::default(),
         scroll_timer: Timer::default(),
@@ -169,6 +172,17 @@ pub fn install(window: &AppWindow, commander: Commander, settings: &Settings) {
                 ui.send(Command::FilterArtistCredits {
                     artist_id: a.id,
                     role: role.to_string(),
+                });
+            }
+        });
+    });
+    window.on_album_fav_only_changed(|favorites_only| {
+        with_ui(|ui, w| {
+            if let Route::Album(album_id) = ui.route.get() {
+                w.set_content_scroll_y(0.0);
+                ui.send(Command::SetAlbumFavoritesOnly {
+                    album_id,
+                    favorites_only,
                 });
             }
         });

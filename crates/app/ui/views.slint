@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { ArtFit, Fonts, Shell, Theme } from "theme.slint";
-import { PlayingBars, Field, PrimaryButton, IconButton, IconKind, Icon, RadioState, ArtistAvatar } from "controls.slint";
+import { PlayingBars, Field, PrimaryButton, GhostButton, IconButton, IconKind, Icon, RadioState, ArtistAvatar } from "controls.slint";
 import { PlaylistChoice, ContextMenuEntry, ContextMenuState, ContextMenuOverlay } from "context_menu.slint";
 import { LyricLine, QueueRow, QueuePanel, LyricsTools, LyricsPanel } from "queue_lyrics.slint";
 
@@ -434,6 +434,9 @@ export struct TrackRow {
     year: string,
     cover: image,
     version-count: int,
+    // Album favorites-only filter: unfavorited during the active filter session
+    // and kept visible in place until the user leaves or toggles off the filter.
+    soft-removed: bool,
 }
 
 
@@ -1043,7 +1046,7 @@ export component TrackRowView inherits Rectangle {
                 Text {
                     text: root.track.title;
                     font-family: Fonts.family(self.text);
-                    color: root.track.disabled || root.track.blocked ? Theme.text-faint : root.playing ? Theme.accent-text : Theme.text;
+                    color: root.track.disabled || root.track.blocked || root.track.soft-removed ? Theme.text-faint : root.playing ? Theme.accent-text : Theme.text;
                     font-size: root.roomy ? 16px : 15px;
                     font-weight: 550;
                     overflow: elide;
@@ -1178,6 +1181,19 @@ export component TrackRowView inherits Rectangle {
                         font-weight: 700;
                     }
                 }
+                if root.track.soft-removed: Rectangle {
+                    width: soft-text.preferred-width + 14px;
+                    height: 20px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 5px;
+                    background: Theme.raised;
+                    soft-text := Text {
+                        text: "已取消收藏";
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                }
             }
                 // Credits: names link to the artist (web album page).
                 // Fixed min / preferred width: a long credits line must not
@@ -1216,6 +1232,7 @@ export component TrackRowView inherits Rectangle {
             width: root.artist-w;
             artists: root.track.artists;
             fallback: root.track.artist;
+            text-color: root.track.soft-removed ? Theme.text-faint : Theme.text-dim;
             open(id) => { root.action("artist", id); }
             right-clicked(wx, wy) => { root.open-menu(wx, wy); }
         }
@@ -1292,7 +1309,7 @@ export component TrackRowView inherits Rectangle {
         Rectangle {
             width: TrackColumns.heart;
             Icon {
-                visible: root.track.favorite || row-area.has-hover || heart-area.has-hover;
+                visible: root.track.favorite || root.track.soft-removed || row-area.has-hover || heart-area.has-hover;
                 kind: root.track.favorite ? IconKind.heart : IconKind.heart-outline;
                 width: 17px;
                 height: 17px;
@@ -1309,7 +1326,7 @@ export component TrackRowView inherits Rectangle {
         Text {
             text: root.track.duration;
             width: TrackColumns.duration;
-            color: Theme.text-dim;
+            color: root.track.soft-removed ? Theme.text-faint : Theme.text-dim;
             font-size: 14px;
             font-weight: 500;
             horizontal-alignment: right;
@@ -1337,10 +1354,12 @@ export component TrackList inherits Rectangle {
     in property <int> playing-id: -1;
     in property <[PlaylistChoice]> playlists;
     in property <string> empty-text: "没有曲目";
+    in property <string> empty-action-label;
     in property <bool> loading;
     in property <bool> multi-disc;
     // (action, row index, argument)
     callback action(string, int, int);
+    callback empty-action();
     // Page side padding, fixed columns, gaps of 16px.
     in property <length> pad: Shell.pad;
     property <length> flex: max(0px, self.width - 2 * root.pad - TrackColumns.number - 46px - TrackColumns.heart - TrackColumns.duration - 96px - (root.mode == 4 ? 80px : 0px));
@@ -1379,10 +1398,24 @@ export component TrackList inherits Rectangle {
 
         if root.rows.length == 0: Rectangle {
             vertical-stretch: 1;
-            Text {
-                text: root.loading ? "加载中…" : root.empty-text;
-                font-family: Fonts.family(self.text);
-                color: Theme.text-faint;
+            VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                Text {
+                    text: root.loading ? "加载中…" : root.empty-text;
+                    font-family: Fonts.family(self.text);
+                    color: Theme.text-faint;
+                    horizontal-alignment: center;
+                }
+                if !root.loading && root.empty-action-label != "": HorizontalLayout {
+                    alignment: center;
+                    GhostButton {
+                        text: root.empty-action-label;
+                        clicked => {
+                            root.empty-action();
+                        }
+                    }
+                }
             }
         }
 

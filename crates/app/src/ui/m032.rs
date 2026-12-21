@@ -16,7 +16,7 @@ use crate::cards::{Card, image_key, physical_box};
 use crate::{
     AlbumWorkRow, AppWindow, FactRow, Home, HomeRow, HomeStats, Lib032, LyricLine, LyricsResult,
     LyricsSearch, MixInfo, MixTag, NamedItem, PersonRow, SeriesInfo, SeriesPane, TrackListId,
-    WorkInfo, WorkUseRow, YearBar,
+    TrackRow, WorkInfo, WorkUseRow, YearBar,
 };
 
 /// Card grids of the 032 pages (see `ids.slint`).
@@ -120,6 +120,28 @@ struct BoundImage {
     set: Setter,
 }
 
+struct CachedTieupWorkRef {
+    work_index: usize,
+    id: i32,
+    title: SharedString,
+    translated: SharedString,
+    meta: SharedString,
+    usage: SharedString,
+}
+
+struct CachedTrackTieup {
+    label: SharedString,
+    count: i32,
+    tooltip: SharedString,
+    works: Vec<CachedTieupWorkRef>,
+}
+
+struct CachedAlbumWorks {
+    album_id: i64,
+    by_track: HashMap<i64, CachedTrackTieup>,
+    model: std::rc::Rc<VecModel<AlbumWorkRow>>,
+}
+
 #[derive(Default)]
 pub(super) struct M032State {
     /// Base URL of the server (for web console pages).
@@ -140,6 +162,9 @@ pub(super) struct M032State {
     bound: HashMap<Bind, Vec<BoundImage>>,
     /// Open album: track id -> first linked work (the "◆ OP" marker).
     tieup_works: HashMap<i64, i64>,
+    /// Open album: cached linked works & posters so toggling track filters
+    /// preserves "◆ OP / ED" badges and popovers without re-fetching images.
+    album_works: Option<CachedAlbumWorks>,
 }
 
 impl M032State {
@@ -986,10 +1011,16 @@ impl Ui {
 
     // ------------------------------------------------------------ details
 
+    pub(super) fn clear_album_works_cache(&self) {
+        self.unbind(Bind::AlbumWorks);
+        let mut state = self.m032.borrow_mut();
+        state.tieup_works.clear();
+        state.album_works = None;
+    }
+
     pub(super) fn reset_m032_detail(&self, w: &AppWindow) {
         self.unbind(Bind::Detail);
         self.unbind(Bind::AlbumWorks);
-        self.m032.borrow_mut().tieup_works.clear();
         w.set_album_works(rc(Vec::new()));
         w.set_album_release(rc(Vec::new()));
         w.set_album_people(rc(Vec::new()));
@@ -1008,6 +1039,8 @@ impl Ui {
             self.grids[grid].clear();
         }
         let mut state = self.m032.borrow_mut();
+        state.tieup_works.clear();
+        state.album_works = None;
         state.work = None;
         state.series = None;
         state.mix = None;
@@ -1166,73 +1199,27 @@ impl Ui {
                     state.tieup_works.entry(u.track_id).or_insert(wk.id);
                 }
             }
+            let by_track = build_album_tieup_index(works, tieups);
+            state.album_works = Some(CachedAlbumWorks {
+                album_id,
+                by_track,
+                model,
+            });
         }
-        for i in 0..self.detail_tracks.row_count() {
-            let Some(mut row) = self.detail_tracks.row_data(i) else {
-                continue;
-            };
-            let id = i64::from(row.id);
-            if let Some((_, label, count)) = tieups.iter().find(|(t, ..)| *t == id) {
-                row.tieup_tooltip = works
-                    .iter()
-                    .filter_map(|wk| {
-                        let uses: Vec<_> = wk
-                            .tracks
-                            .iter()
-                            .filter(|u| u.track_id == id)
-                            .map(|u| u.label.as_str())
-                            .collect();
-                        if uses.is_empty() {
-                            return None;
-                        }
-                        let translated = if wk.translated.is_empty() {
-                            String::new()
-                        } else {
-                            format!("\n{}", wk.translated)
-                        };
-                        Some(format!(
-                            "{}{}\n{} · {}",
-                            wk.title,
-                            translated,
-                            uses.join(" / "),
-                            wk.meta
-                        ))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-                    .into();
-                row.tieup_works = rc(works
-                    .iter()
-                    .filter_map(|wk| {
-                        let uses: Vec<_> = wk
-                            .tracks
-                            .iter()
-                            .filter(|u| u.track_id == id)
-                            .map(|u| u.label.as_str())
-                            .collect();
-                        if uses.is_empty() {
-                            return None;
-                        }
-                        Some(crate::TieupWork {
-                            id: int(wk.id),
-                            title: s(&wk.title),
-                            translated: s(&wk.translated),
-                            meta: s(&wk.meta),
-                            usage: s(&uses.join(" / ")),
-                            poster: works
-                                .iter()
-                                .position(|w| w.id == wk.id)
-                                .and_then(|i| model.row_data(i))
-                                .map(|w| w.poster)
-                                .unwrap_or_default(),
-                        })
-                    })
-                    .collect());
-                row.tieup = s(label);
-                row.tieup_count = i32::try_from(*count).unwrap_or(i32::MAX);
-                self.detail_tracks.set_row_data(i, row);
-            }
+        self.apply_album_tieups(album_id);
+    }
+
+    /// Re-applies cached linked-work badges and posters onto `self.detail_tracks`
+    /// after the album track list is rebuilt (for example on favorites filter toggle).
+    pub(super) fn apply_album_tieups(&self, album_id: i64) {
+        let state = self.m032.borrow();
+        let Some(cached) = state.album_works.as_ref() else {
+            return;
+        };
+        if cached.album_id != album_id {
+            return;
         }
+        apply_album_tieups_to_model(&self.detail_tracks, &cached.by_track, &cached.model);
     }
 
     /// Sidebar playlist list (Electron `sidebarPlaylistList`).
@@ -1696,5 +1683,152 @@ pub(super) fn set_row_favorite(model: &VecModel<HomeRow>, id: i64, favorite: boo
             row.favorite = favorite;
             model.set_row_data(i, row);
         }
+    }
+}
+
+fn build_album_tieup_index(
+    works: &[views::AlbumWorkEntry],
+    tieups: &[(i64, String, usize)],
+) -> HashMap<i64, CachedTrackTieup> {
+    let mut uses_by_track: HashMap<i64, Vec<(usize, Vec<&str>)>> = HashMap::new();
+    for (work_index, wk) in works.iter().enumerate() {
+        let mut per_work: HashMap<i64, Vec<&str>> = HashMap::new();
+        for u in &wk.tracks {
+            per_work
+                .entry(u.track_id)
+                .or_default()
+                .push(u.label.as_str());
+        }
+        for (track_id, uses) in per_work {
+            uses_by_track
+                .entry(track_id)
+                .or_default()
+                .push((work_index, uses));
+        }
+    }
+    let mut index = HashMap::with_capacity(tieups.len());
+    for (track_id, label, count) in tieups {
+        let mut tooltip_parts = Vec::new();
+        let mut work_refs = Vec::new();
+        if let Some(entries) = uses_by_track.get(track_id) {
+            for (work_index, uses) in entries {
+                let wk = &works[*work_index];
+                let usage = uses.join(" / ");
+                let translated = if wk.translated.is_empty() {
+                    String::new()
+                } else {
+                    format!("\n{}", wk.translated)
+                };
+                tooltip_parts.push(format!(
+                    "{}{}\n{} · {}",
+                    wk.title, translated, usage, wk.meta
+                ));
+                work_refs.push(CachedTieupWorkRef {
+                    work_index: *work_index,
+                    id: int(wk.id),
+                    title: s(&wk.title),
+                    translated: s(&wk.translated),
+                    meta: s(&wk.meta),
+                    usage: s(&usage),
+                });
+            }
+        }
+        index.insert(
+            *track_id,
+            CachedTrackTieup {
+                label: s(label),
+                count: i32::try_from(*count).unwrap_or(i32::MAX),
+                tooltip: tooltip_parts.join("\n\n").into(),
+                works: work_refs,
+            },
+        );
+    }
+    index
+}
+
+fn apply_album_tieups_to_model(
+    tracks: &VecModel<TrackRow>,
+    by_track: &HashMap<i64, CachedTrackTieup>,
+    work_rows: &VecModel<AlbumWorkRow>,
+) {
+    for i in 0..tracks.row_count() {
+        let Some(mut row) = tracks.row_data(i) else {
+            continue;
+        };
+        let id = i64::from(row.id);
+        let Some(cached) = by_track.get(&id) else {
+            continue;
+        };
+        row.tieup_tooltip = cached.tooltip.clone();
+        row.tieup_works = rc(cached
+            .works
+            .iter()
+            .map(|wk| crate::TieupWork {
+                id: wk.id,
+                title: wk.title.clone(),
+                translated: wk.translated.clone(),
+                meta: wk.meta.clone(),
+                usage: wk.usage.clone(),
+                poster: work_rows
+                    .row_data(wk.work_index)
+                    .map(|w| w.poster)
+                    .unwrap_or_default(),
+            })
+            .collect());
+        row.tieup = cached.label.clone();
+        row.tieup_count = cached.count;
+        tracks.set_row_data(i, row);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn album_tieups_reapply_after_track_list_rebuild() {
+        let works = vec![views::AlbumWorkEntry {
+            id: 77,
+            title: "葬送のフリーレン".into(),
+            translated: "葬送的芙莉莲".into(),
+            meta: "动画 · 2023".into(),
+            relation: "原声集".into(),
+            usage: "OP".into(),
+            ost: false,
+            poster: "/works/77/poster".into(),
+            tracks: vec![views::WorkUse {
+                track_id: 101,
+                label: "OP1".into(),
+                title: "Main Theme".into(),
+            }],
+        }];
+        let tieups = vec![(101, "OP1".to_owned(), 1)];
+        let by_track = build_album_tieup_index(&works, &tieups);
+        let work_rows = VecModel::from(vec![AlbumWorkRow {
+            id: 77,
+            title: s("葬送のフリーレン"),
+            ..AlbumWorkRow::default()
+        }]);
+        let tracks = VecModel::from(vec![
+            TrackRow {
+                id: 101,
+                title: s("Main Theme"),
+                ..TrackRow::default()
+            },
+            TrackRow {
+                id: 102,
+                title: s("Interlude"),
+                ..TrackRow::default()
+            },
+        ]);
+
+        apply_album_tieups_to_model(&tracks, &by_track, &work_rows);
+        let first = tracks.row_data(0).unwrap();
+        let second = tracks.row_data(1).unwrap();
+        assert_eq!(first.tieup.as_str(), "OP1");
+        assert_eq!(first.tieup_count, 1);
+        assert_eq!(first.tieup_works.row_count(), 1);
+        assert_eq!(first.tieup_works.row_data(0).unwrap().id, 77);
+        assert!(second.tieup.is_empty());
     }
 }

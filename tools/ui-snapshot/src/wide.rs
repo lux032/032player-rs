@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use slint::platform::software_renderer::MinimalSoftwareWindow;
-use slint::{ComponentHandle, Image, PhysicalSize};
+use slint::{ComponentHandle, Image, Model, PhysicalSize};
 use slint_interpreter::{ComponentDefinition, ComponentInstance, Value};
 
 use super::{art, bools, create, model, n, poster, render, s, set, set_g, st, strings};
@@ -479,6 +479,7 @@ fn track(
         ("tieup-count", n(0.0)),
         ("tieup-tooltip", s("")),
         ("tieup-works", model(Vec::new())),
+        ("soft-removed", Value::Bool(false)),
     ]
 }
 
@@ -1023,6 +1024,11 @@ fn album(inst: &ComponentInstance) {
     set(inst, "detail", detail("DEKAI"));
     set(inst, "detail-cover", Value::Image(art("dekai")));
     set(inst, "detail-tracks", album_tracks());
+    set(inst, "album-total-count", n(11.0));
+    set(inst, "album-fav-count", n(4.0));
+    set(inst, "album-fav-duration", s("12:50"));
+    set(inst, "album-fav-only", Value::Bool(false));
+    set(inst, "album-soft-removed-count", n(0.0));
     set(inst, "album-works", album_works());
     set(
         inst,
@@ -1090,6 +1096,164 @@ pub fn run(def: &ComponentDefinition, window: &MinimalSoftwareWindow, out: &str)
     shell(&inst);
     home(&inst, "PURE");
     album(&inst);
+
+    if std::env::var("UI_SNAPSHOT_ONLY").as_deref() == Ok("album-filter") {
+        let filtered_tracks = || {
+            let oshi = tieup_work(
+                41.0,
+                "【推しの子】 第 2 期",
+                "Oshi no Ko Season 2",
+                "动画 · 2024",
+                "kimitoakashita",
+            );
+            let jjk = tieup_work(
+                42.0,
+                "呪術廻戦 懐玉・玉折",
+                "Jujutsu Kaisen: Hidden Inventory",
+                "动画 · 2023",
+                "gunjou",
+            );
+            let items = [
+                (
+                    0usize,
+                    1usize,
+                    1.0,
+                    "F.A.C.E.",
+                    "キタニタツヤ",
+                    "2:29",
+                    true,
+                    false,
+                ),
+                (
+                    1,
+                    3,
+                    1.0,
+                    "ファタール",
+                    "キタニタツヤ, GEMN",
+                    "3:39",
+                    true,
+                    false,
+                ),
+                (
+                    2,
+                    9,
+                    1.0,
+                    "まなざしは光",
+                    "キタニタツヤ",
+                    "3:25",
+                    false,
+                    true,
+                ),
+                (
+                    3,
+                    11,
+                    2.0,
+                    "青のすみか",
+                    "キタニタツヤ",
+                    "3:17",
+                    true,
+                    false,
+                ),
+            ];
+            model(
+                items
+                    .iter()
+                    .map(|(i, num, disc, t, a, d, fav, soft)| {
+                        let mut f = track(*i, *num, t, a, d, *fav);
+                        f.push(("disc", n(*disc)));
+                        f.push(("soft-removed", Value::Bool(*soft)));
+                        if *i == 0 || *i == 1 || *i == 3 {
+                            f.push(("credits", credits()));
+                        }
+                        if *i == 1 {
+                            f.push(("tieup", s("OP")));
+                            f.push(("tieup-count", n(1.0)));
+                            f.push(("tieup-works", model(vec![oshi.clone()])));
+                        }
+                        if *i == 3 {
+                            f.push(("tieup", s("OP")));
+                            f.push(("tieup-count", n(2.0)));
+                            f.push(("tieup-works", model(vec![jjk.clone(), oshi.clone()])));
+                        }
+                        st(&f)
+                    })
+                    .collect(),
+            )
+        };
+
+        set(&inst, "page", n(10.0));
+        set(&inst, "album-multi-disc", Value::Bool(true));
+        set(&inst, "album-fav-only", Value::Bool(true));
+        set(&inst, "album-total-count", n(11.0));
+        set(&inst, "album-fav-count", n(3.0));
+        set(&inst, "album-fav-duration", s("9:25"));
+        set(&inst, "album-soft-removed-count", n(1.0));
+        set(&inst, "detail-tracks", filtered_tracks());
+
+        set(&inst, "theme-mode", n(1.0));
+        shot(
+            &inst,
+            window,
+            &layouts,
+            PhysicalSize::new(1600, 900),
+            &format!("{out}/album-filter-wide-dark.png"),
+        );
+        shot(
+            &inst,
+            window,
+            &layouts,
+            PhysicalSize::new(1280, 800),
+            &format!("{out}/album-filter-narrow-dark.png"),
+        );
+
+        set(&inst, "theme-mode", n(2.0));
+        shot(
+            &inst,
+            window,
+            &layouts,
+            PhysicalSize::new(1600, 900),
+            &format!("{out}/album-filter-wide-light.png"),
+        );
+
+        set(&inst, "theme-mode", n(1.0));
+        set(&inst, "album-fav-count", n(0.0));
+        set(&inst, "album-fav-duration", s(""));
+        set(&inst, "album-soft-removed-count", n(0.0));
+        set(&inst, "detail-tracks", model(Vec::new()));
+        shot(
+            &inst,
+            window,
+            &layouts,
+            PhysicalSize::new(1280, 800),
+            &format!("{out}/album-filter-empty-dark.png"),
+        );
+
+        set(&inst, "album-multi-disc", Value::Bool(false));
+        set(&inst, "album-fav-only", Value::Bool(false));
+        let zero_fav_tracks = album_tracks();
+        if let Value::Model(m) = &zero_fav_tracks {
+            for i in 0..m.row_count() {
+                if let Some(Value::Struct(mut row)) = m.row_data(i) {
+                    row.set_field("favorite".into(), Value::Bool(false));
+                    m.set_row_data(i, Value::Struct(row));
+                }
+            }
+        }
+        set(&inst, "album-total-count", n(11.0));
+        set(&inst, "album-fav-count", n(0.0));
+        set(&inst, "album-fav-duration", s(""));
+        set(&inst, "detail-tracks", zero_fav_tracks);
+        shot(
+            &inst,
+            window,
+            &layouts,
+            PhysicalSize::new(1600, 900),
+            &format!("{out}/album-filter-zero-dark.png"),
+        );
+
+        inst.hide().unwrap();
+        return;
+    }
 
     // Side-by-side fake playback states for corner badge regression checks.
     if std::env::var("UI_SNAPSHOT_ONLY").as_deref() == Ok("badges") {

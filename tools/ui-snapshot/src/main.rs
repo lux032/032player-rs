@@ -317,6 +317,7 @@ fn tracks() -> Value {
                         0.0
                     }),
                 );
+                row.set_field("soft-removed".into(), Value::Bool(false));
                 Value::Struct(row)
             })
             .collect(),
@@ -1115,7 +1116,7 @@ fn main() {
     // Render only the requested regression canvases (faster).
     if matches!(
         std::env::var("UI_SNAPSHOT_ONLY").as_deref(),
-        Ok("wide" | "badges" | "typography" | "play-hover" | "posters")
+        Ok("wide" | "badges" | "typography" | "play-hover" | "posters" | "album-filter")
     ) {
         wide::run(&def, &window, &out);
         return;
@@ -1605,6 +1606,11 @@ fn main() {
             "",
         ),
     );
+    set(&inst, "album-total-count", n(40.0));
+    set(&inst, "album-fav-count", n(10.0));
+    set(&inst, "album-fav-duration", s("42:10"));
+    set(&inst, "album-fav-only", Value::Bool(false));
+    set(&inst, "album-soft-removed-count", n(0.0));
     set(&inst, "page", Value::Number(10.0));
     render(&window, size, &format!("{out}/album.png"));
 
@@ -1799,6 +1805,11 @@ fn main() {
         ),
     );
     set(&inst, "album-multi-disc", Value::Bool(true));
+    set(&inst, "album-total-count", n(40.0));
+    set(&inst, "album-fav-count", n(10.0));
+    set(&inst, "album-fav-duration", s("42:10"));
+    set(&inst, "album-fav-only", Value::Bool(false));
+    set(&inst, "album-soft-removed-count", n(0.0));
     render(
         &window,
         PhysicalSize::new(1600, 900),

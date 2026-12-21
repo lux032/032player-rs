@@ -16,7 +16,7 @@ mod sleep;
 pub use cast::CastRoom;
 pub use m032::PlayingSources;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -136,6 +136,23 @@ pub enum Command {
     QueryPlaylists(PlaylistFilter),
     /// Answered with [`Event::Detail`].
     OpenAlbum(i64),
+    /// Leaves the open album detail page, dropping cached album state and pending fetches.
+    CloseAlbumDetail,
+    /// Toggle favorites-only filtering on the open album detail page.
+    SetAlbumFavoritesOnly {
+        album_id: i64,
+        favorites_only: bool,
+    },
+    /// Show track info for a specific track in the open album (by id, immune to filter reordering).
+    AlbumTrackInfo {
+        album_id: i64,
+        track_id: i64,
+    },
+    /// Start similar-track radio seeded from a specific track in the open album (by id).
+    StartSimilarRadioAlbumTrack {
+        album_id: i64,
+        track_id: i64,
+    },
     OpenArtist(i64),
     /// Filter the open artist's backstage credited tracks by role ("" = all).
     FilterArtistCredits {
@@ -390,6 +407,11 @@ struct Sleep {
 pub enum TrackSource {
     /// One row of a track list (`Play`: the whole list from that row).
     Track(TrackList, usize),
+    /// One track of the open album page, identified by track id (immune to filter shifts).
+    AlbumTrack {
+        album_id: i64,
+        track_id: i64,
+    },
     /// A whole track list.
     List(TrackList),
     Album(i64),
@@ -651,6 +673,25 @@ pub enum Event {
     Detail {
         view: DetailView,
         tracks: Vec<TrackItem>,
+    },
+    /// Updated track rows and favorite summary of the open album (`TrackList::Detail`).
+    AlbumTracks {
+        album_id: i64,
+        session: u64,
+        favorites_only: bool,
+        total: usize,
+        favorite_count: usize,
+        favorite_duration: String,
+        soft_removed_ids: Vec<i64>,
+        tracks: Vec<TrackItem>,
+    },
+    /// Lightweight favorite summary update for the open album when viewing all tracks.
+    AlbumFavoriteSummary {
+        album_id: i64,
+        session: u64,
+        total: usize,
+        favorite_count: usize,
+        favorite_duration: String,
     },
     /// Works linked to the open album (after [`Event::Detail`]); `tieups`:
     /// per track, the first use label and the number of works.
@@ -1236,6 +1277,68 @@ struct ArtistCredits {
     tracks: Vec<Track>,
 }
 
+struct OpenAlbumTracks {
+    album_id: i64,
+    session: u64,
+    tracks: Vec<Track>,
+    favorites_only: bool,
+    /// Tracks unfavorited while `favorites_only` is active, kept visible in
+    /// place until the filter is turned off or the user leaves the album.
+    soft_kept: HashSet<i64>,
+}
+
+impl OpenAlbumTracks {
+    fn favorite_summary(&self) -> (usize, String) {
+        let mut count = 0usize;
+        let mut millis = 0i64;
+        for track in &self.tracks {
+            if track.is_favorite {
+                count += 1;
+                millis = millis.saturating_add(track.duration_millis.max(0));
+            }
+        }
+        let duration = if count == 0 {
+            String::new()
+        } else {
+            crate::format::duration(millis)
+        };
+        (count, duration)
+    }
+
+    fn visible_tracks(&self) -> Vec<Track> {
+        if !self.favorites_only {
+            return self.tracks.clone();
+        }
+        self.tracks
+            .iter()
+            .filter(|t| t.is_favorite || self.soft_kept.contains(&t.id))
+            .cloned()
+            .collect()
+    }
+
+    fn active_tracks(&self) -> Vec<Track> {
+        if !self.favorites_only {
+            return self.tracks.clone();
+        }
+        self.tracks
+            .iter()
+            .filter(|t| t.is_favorite)
+            .cloned()
+            .collect()
+    }
+
+    fn soft_removed_ids(&self) -> Vec<i64> {
+        if !self.favorites_only {
+            return Vec::new();
+        }
+        self.tracks
+            .iter()
+            .filter(|t| !t.is_favorite && self.soft_kept.contains(&t.id))
+            .map(|t| t.id)
+            .collect()
+    }
+}
+
 struct Core {
     engine: Arc<dyn Engine>,
     config: CoreConfig,
@@ -1292,6 +1395,12 @@ struct Core {
     artist_credit_group: Option<(i64, usize)>,
     /// All backstage credited tracks of the open artist page.
     artist_credit_all: Option<ArtistCredits>,
+    /// All tracks and favorites-only filter state of the open album page.
+    open_album_tracks: Option<OpenAlbumTracks>,
+    /// Monotonic session id for each loaded album detail view (drops stale events on revisit).
+    album_session_seq: u64,
+    /// Track favorite mutations confirmed while an album detail fetch is still in flight.
+    pending_album_favorites: HashMap<i64, bool>,
     /// Playback goes to this Sonos room instead of the engine.
     cast: Option<cast::Cast>,
     /// Bumped per attached room; messages of older rooms are dropped.
@@ -1356,6 +1465,9 @@ impl Core {
             artist_groups: None,
             artist_credit_group: None,
             artist_credit_all: None,
+            open_album_tracks: None,
+            album_session_seq: 0,
+            pending_album_favorites: HashMap::new(),
             cast: None,
             cast_generation: 0,
             cast_rooms: Vec::new(),
@@ -1560,6 +1672,19 @@ impl Core {
             } => self.login(server_url, api_token, media_token),
             Command::Logout => self.sign_out(SignOutReason::User),
             Command::Play(source) => {
+                if let TrackSource::AlbumTrack { album_id, track_id } = source {
+                    self.play_album_track(album_id, track_id);
+                    return;
+                }
+                if let TrackSource::Track(TrackList::Detail, index) = source
+                    && self
+                        .open_album_tracks
+                        .as_ref()
+                        .is_some_and(|a| a.favorites_only)
+                {
+                    self.play_filtered_album_track(index);
+                    return;
+                }
                 let start = match source {
                     TrackSource::Track(_, index) => index,
                     _ => 0,
@@ -1593,6 +1718,31 @@ impl Core {
                 self.emit_playlists();
             }
             Command::OpenAlbum(id) => self.open_detail(DetailKey::Album(id)),
+            Command::CloseAlbumDetail => self.close_album_detail(),
+            Command::SetAlbumFavoritesOnly {
+                album_id,
+                favorites_only,
+            } => self.set_album_favorites_only(album_id, favorites_only),
+            Command::AlbumTrackInfo { album_id, track_id } => {
+                let track = self
+                    .open_album_tracks
+                    .as_ref()
+                    .filter(|a| a.album_id == album_id)
+                    .and_then(|a| a.tracks.iter().find(|t| t.id == track_id))
+                    .cloned();
+                self.emit_track_info(track.as_ref(), None);
+            }
+            Command::StartSimilarRadioAlbumTrack { album_id, track_id } => {
+                let track = self
+                    .open_album_tracks
+                    .as_ref()
+                    .filter(|a| a.album_id == album_id)
+                    .and_then(|a| a.tracks.iter().find(|t| t.id == track_id))
+                    .cloned();
+                if let Some(track) = track {
+                    self.start_radio_from_track(track);
+                }
+            }
             Command::OpenArtist(id) => self.open_detail(DetailKey::Artist(id)),
             Command::FilterArtistCredits { artist_id, role } => {
                 self.filter_artist_credits(artist_id, &role);
@@ -1610,6 +1760,23 @@ impl Core {
             }
             Command::OpenVersionsById(id) => self.open_detail(DetailKey::Versions(id)),
             Command::PlayAlbumDisc(disc) => {
+                if let Some(album) = &self.open_album_tracks
+                    && album.favorites_only
+                {
+                    let tracks: Vec<api::Track> = album
+                        .tracks
+                        .iter()
+                        .filter(|t| t.is_favorite && t.disc_number.max(1) == disc)
+                        .cloned()
+                        .collect();
+                    if tracks.is_empty() {
+                        self.emit(Event::Notice("当前碟片没有已收藏的曲目".into()));
+                    } else {
+                        self.begin_play_intent();
+                        self.fetched(tracks, Intent::play_at(0));
+                    }
+                    return;
+                }
                 let tracks: Vec<api::Track> = self
                     .library
                     .as_ref()
@@ -2053,6 +2220,7 @@ impl Core {
                         self.artist_groups = None;
                         self.artist_credit_group = None;
                         self.artist_credit_all = None;
+                        self.open_album_tracks = None;
                     }
                     self.emit(Event::PlaylistDeleted(id));
                 }

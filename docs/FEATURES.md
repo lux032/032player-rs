@@ -66,7 +66,7 @@
 | random seed：按查询（不含分页）记忆，offset 0 换新 seed，最多记 50 个 | `ctrl` | M2 | [x] |
 | 各列表支持的排序项 | `features/shared/components/list-sort-by-dropdown.tsx` `MUSIC032` | M2 | [x] |
 | 筛选：收藏、艺人、年份区间 | `features/shared/components/list-filters.tsx` | M2 | [x] 收藏走收藏页；艺人筛选原从艺人页「更多」进入，v0.2.3 去掉该按钮后暂无入口 |
-| 专辑详情（`trackCount` 超出嵌入曲目时用 `/tracks?album=` 分页补齐）、专辑音质汇总 | `ctrl` `getAlbumDetail` | M2 | [x] |
+| 专辑详情（`trackCount` 超出嵌入曲目时用 `/tracks?album=` 分页补齐）、专辑音质汇总、专辑内收藏单曲筛选（分段筛选栏、原地防误触取消收藏、所见即所播与加歌单/多碟联动） | `ctrl` `getAlbumDetail` | M2 / M4 | [x] |
 | 艺人详情、作品集、热门歌曲 | `ctrl` `getAlbumArtistDetail` / `artistDiscography` / `getTopSongs` | M2 | [x] 热门歌曲不显示（v0.2.3） |
 | 幕后人员：艺术家列表按作词 / 作曲 / 编曲 / 制作筛选；艺人详情按职责查看和播放署名曲目 | Electron `artistDiscography` 保留幕后专辑；详情扩展对照服务端 `GET /artists/{id}/credits` | M4 | [x] |
 | 收藏：专辑 / 曲目 / 艺人；收藏页走 `/favorites/albums|tracks`，客户端排序筛选 | `ctrl` `favoriteAlbums` / `favoriteSongs` | M2 | [x] 曲目页签可播放 / 随机播放整个列表 |

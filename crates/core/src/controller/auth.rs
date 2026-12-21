@@ -288,6 +288,8 @@ impl Core {
         self.artist_groups = None;
         self.artist_credit_group = None;
         self.artist_credit_all = None;
+        self.open_album_tracks = None;
+        self.pending_album_favorites.clear();
 
         let server = library.client.base_url().to_owned();
         let secrets = self.config.secrets.clone();

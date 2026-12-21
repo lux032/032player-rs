@@ -385,6 +385,9 @@ export component DetailHeader inherits Rectangle {
     in property <[FactRow]> facts;
     // Artist: how many of its tracks are favorites (播放收藏).
     in property <int> favorite-count;
+    // Optional overrides for album favorites-only mode ("播放收藏 (N)").
+    in property <string> play-label: "播放";
+    in property <bool> play-enabled: true;
     out property <bool> facts-shown: root.facts.length > 0 && Shell.tier == 2
         && root.width - 2 * root.pad - root.art - 360px - 2 * root.gap >= 420px;
     // (action, argument): play, shuffle, next, last, favorite, add,
@@ -570,8 +573,9 @@ export component DetailHeader inherits Rectangle {
                     spacing: 10px;
                     alignment: start;
                     PrimaryButton {
-                        text: "播放";
+                        text: root.play-label;
                         has-icon: true;
+                        enabled: root.play-enabled;
                         clicked => {
                             root.action("play", 0);
                         }
@@ -581,6 +585,7 @@ export component DetailHeader inherits Rectangle {
                         text: "随机播放";
                         has-icon: true;
                         icon: IconKind.shuffle;
+                        enabled: root.play-enabled;
                         clicked => {
                             root.action("shuffle", 0);
                         }
@@ -604,12 +609,14 @@ export component DetailHeader inherits Rectangle {
                     }
                     if root.info.kind != DetailKind.playlist: add-button := RoundIconButton {
                         kind: IconKind.list-plus;
+                        enabled: root.play-enabled;
                         clicked => {
                             add-menu.show();
                         }
                     }
                     if root.info.kind != DetailKind.artist: RoundIconButton {
                         kind: IconKind.more;
+                        enabled: root.info.kind != DetailKind.album || root.play-enabled;
                         clicked => {
                             more-menu.show();
                         }

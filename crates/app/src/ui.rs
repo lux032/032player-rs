@@ -408,6 +408,9 @@ struct Ui {
     now_large_key: RefCell<Option<String>>,
     detail_cover_key: RefCell<Option<String>>,
     detail: RefCell<Option<DetailView>>,
+    album_fav_only: Cell<bool>,
+    album_session: Cell<Option<u64>>,
+    last_album_session: Cell<u64>,
     route: Cell<Route>,
     history: RefCell<Vec<HistoryEntry>>,
     /// Restores asynchronously populated pages after their content grows.
@@ -692,6 +695,16 @@ impl Ui {
         self.restore_hint_timer.stop();
         w.set_login_restoring(false);
         w.set_login_restoring_hint(false);
+    }
+
+    pub(super) fn reset_album_filter(&self, w: &AppWindow) {
+        self.album_fav_only.set(false);
+        self.album_session.set(None);
+        w.set_album_fav_only(false);
+        w.set_album_total_count(0);
+        w.set_album_fav_count(0);
+        w.set_album_fav_duration(SharedString::new());
+        w.set_album_soft_removed_count(0);
     }
 
     fn notice(&self, text: String) {

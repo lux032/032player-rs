@@ -270,8 +270,20 @@ impl Ui {
         }
         self.unbind(Bind::Detail);
         let rows = tracks.len();
+        let fav_rows = tracks.iter().filter(|t| t.favorite).count();
         let multi_disc = matches!(&view, DetailView::Album(a) if a.multi_disc);
         w.set_album_multi_disc(multi_disc);
+        if matches!(&view, DetailView::Album(_)) {
+            self.album_fav_only.set(false);
+            self.album_session.set(None);
+            w.set_album_fav_only(false);
+            w.set_album_soft_removed_count(0);
+            w.set_album_total_count(i32::try_from(rows).unwrap_or(i32::MAX));
+            w.set_album_fav_count(i32::try_from(fav_rows).unwrap_or(i32::MAX));
+            w.set_album_fav_duration(SharedString::new());
+        } else {
+            self.reset_album_filter(w);
+        }
         let artworks: Vec<(usize, String)> = if matches!(&view, DetailView::Versions { .. }) {
             tracks
                 .iter()
@@ -477,6 +489,94 @@ impl Ui {
         if scroll_y.abs() >= 1.0 || inspector_scroll_y.abs() >= 1.0 {
             self.restore_scroll(w, scroll_y, inspector_scroll_y);
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn album_tracks_loaded(
+        &self,
+        w: &AppWindow,
+        album_id: i64,
+        session: u64,
+        favorites_only: bool,
+        total: usize,
+        favorite_count: usize,
+        favorite_duration: String,
+        soft_removed_ids: &[i64],
+        tracks: Vec<TrackItem>,
+    ) {
+        if self.route.get() != Route::Album(album_id)
+            || w.get_detail_loading()
+            || self.album_session.get() != Some(session)
+        {
+            return;
+        }
+        let was_filtered = self.album_fav_only.replace(favorites_only);
+        if was_filtered != favorites_only {
+            w.set_content_scroll_y(0.0);
+        }
+        let multi_disc = w.get_album_multi_disc();
+        let soft: HashSet<i64> = soft_removed_ids.iter().copied().collect();
+        let same_order = self.detail_tracks.row_count() == tracks.len()
+            && tracks.iter().enumerate().all(|(i, t)| {
+                self.detail_tracks
+                    .row_data(i)
+                    .is_some_and(|r| i64::from(r.id) == t.id)
+            });
+        if same_order {
+            for (i, t) in tracks.into_iter().enumerate() {
+                if let Some(mut row) = self.detail_tracks.row_data(i) {
+                    let is_soft = soft.contains(&t.id);
+                    if row.favorite != t.favorite || row.soft_removed != is_soft {
+                        row.favorite = t.favorite;
+                        row.soft_removed = is_soft;
+                        self.detail_tracks.set_row_data(i, row);
+                    }
+                }
+            }
+        } else {
+            self.detail_tracks.set_vec(
+                tracks
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        let mut row = track_row(t, i, multi_disc);
+                        row.soft_removed = soft.contains(&i64::from(row.id));
+                        row
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            self.apply_album_tieups(album_id);
+        }
+        w.set_album_fav_only(favorites_only);
+        w.set_album_total_count(i32::try_from(total).unwrap_or(i32::MAX));
+        w.set_album_fav_count(i32::try_from(favorite_count).unwrap_or(i32::MAX));
+        w.set_album_fav_duration(favorite_duration.into());
+        w.set_album_soft_removed_count(i32::try_from(soft_removed_ids.len()).unwrap_or(i32::MAX));
+    }
+
+    fn album_favorite_summary_loaded(
+        &self,
+        w: &AppWindow,
+        album_id: i64,
+        session: u64,
+        total: usize,
+        favorite_count: usize,
+        favorite_duration: String,
+    ) {
+        if self.route.get() != Route::Album(album_id) || w.get_detail_loading() {
+            return;
+        }
+        match self.album_session.get() {
+            Some(cur) if session < cur => return,
+            None if session <= self.last_album_session.get() => return,
+            _ => {
+                self.album_session.set(Some(session));
+                self.last_album_session.set(session);
+            }
+        }
+        w.set_album_total_count(i32::try_from(total).unwrap_or(i32::MAX));
+        w.set_album_fav_count(i32::try_from(favorite_count).unwrap_or(i32::MAX));
+        w.set_album_fav_duration(favorite_duration.into());
     }
 
     /// Fills the queue panel: entries matching the search (title or
@@ -947,6 +1047,7 @@ pub fn apply(event: Event) {
             w.set_artist_credit_roles_supported(false);
             w.set_loudness_supported(false);
             w.set_loudness_summary(SharedString::new());
+            ui.reset_album_filter(w);
             ui.reset_m032_detail(w);
             ui.reset_search(w, true);
             {
@@ -1055,6 +1156,40 @@ pub fn apply(event: Event) {
             }
         }
         Event::Detail { view, tracks } => ui.detail_loaded(w, view, tracks),
+        Event::AlbumTracks {
+            album_id,
+            session,
+            favorites_only,
+            total,
+            favorite_count,
+            favorite_duration,
+            soft_removed_ids,
+            tracks,
+        } => ui.album_tracks_loaded(
+            w,
+            album_id,
+            session,
+            favorites_only,
+            total,
+            favorite_count,
+            favorite_duration,
+            &soft_removed_ids,
+            tracks,
+        ),
+        Event::AlbumFavoriteSummary {
+            album_id,
+            session,
+            total,
+            favorite_count,
+            favorite_duration,
+        } => ui.album_favorite_summary_loaded(
+            w,
+            album_id,
+            session,
+            total,
+            favorite_count,
+            favorite_duration,
+        ),
         Event::AlbumWorks {
             album_id,
             works,

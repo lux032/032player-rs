@@ -121,10 +121,16 @@ impl Ui {
             self.full_changed(w);
         }
         self.restore_scroll(w, scroll_y, inspector_scroll_y);
+        let prev_album = matches!(self.route.get(), Route::Album(_));
         self.route.set(route);
         w.set_can_go_back(!self.history.borrow().is_empty());
         let (kind, id) = match route {
             Route::Page(page) => {
+                if prev_album {
+                    self.send(Command::CloseAlbumDetail);
+                    self.clear_album_works_cache();
+                }
+                self.reset_album_filter(w);
                 w.set_page(page);
                 self.page_shown(w, page);
                 return;
@@ -148,6 +154,7 @@ impl Ui {
         w.set_detail_cover(Image::default());
         w.set_detail_loading(true);
         w.set_album_multi_disc(false);
+        self.reset_album_filter(w);
         self.detail_tracks.set_vec(Vec::new());
         self.artist_favs.set_vec(Vec::new());
         self.artist_credits.set_vec(Vec::new());
@@ -411,6 +418,12 @@ impl Ui {
         arg: i64,
     ) {
         let row = self.row_basics(list, index);
+        let album_track = (list == TrackList::Detail)
+            .then(|| match (self.route.get(), &row) {
+                (Route::Album(album_id), Some((track_id, _, _))) => Some((album_id, *track_id)),
+                _ => None,
+            })
+            .flatten();
         match action {
             // Rows of the home page and the history play alone.
             "play"
@@ -437,14 +450,26 @@ impl Ui {
                     });
                 }
             }
-            "radio" => self.send(Command::StartSimilarRadioTrack(list, index)),
+            "radio" => {
+                if let Some((album_id, track_id)) = album_track {
+                    self.send(Command::StartSimilarRadioAlbumTrack { album_id, track_id });
+                } else {
+                    self.send(Command::StartSimilarRadioTrack(list, index));
+                }
+            }
             "versions" => {
                 if let Some((id, _, _)) = row {
                     self.navigate(w, Route::Versions(id));
                 }
             }
             "play-disc" => self.send(Command::PlayAlbumDisc(i32::try_from(arg).unwrap_or(1))),
-            "info" => self.send(Command::TrackInfo(list, index)),
+            "info" => {
+                if let Some((album_id, track_id)) = album_track {
+                    self.send(Command::AlbumTrackInfo { album_id, track_id });
+                } else {
+                    self.send(Command::TrackInfo(list, index));
+                }
+            }
             "tieup" => {
                 if let Some((id, _, _)) = row
                     && let Some(work) = self.tieup_work(id)
@@ -474,7 +499,10 @@ impl Ui {
             }
             "new-playlist" => {
                 let name = row.map(|r| r.1).unwrap_or_default();
-                let source = TrackSource::Track(list, index);
+                let source = album_track
+                    .map_or(TrackSource::Track(list, index), |(album_id, track_id)| {
+                        TrackSource::AlbumTrack { album_id, track_id }
+                    });
                 self.open_dialog(w, Dialog::New(Some(source)), &name, "");
             }
             "remove" => {
@@ -505,7 +533,13 @@ impl Ui {
                     to,
                 });
             }
-            other => self.source_action(other, TrackSource::Track(list, index), arg),
+            other => {
+                let source = album_track
+                    .map_or(TrackSource::Track(list, index), |(album_id, track_id)| {
+                        TrackSource::AlbumTrack { album_id, track_id }
+                    });
+                self.source_action(other, source, arg);
+            }
         }
     }
 
@@ -516,7 +550,11 @@ impl Ui {
         let (source, add_source) = match &view {
             DetailView::Album(a) => (
                 TrackSource::List(TrackList::Detail),
-                TrackSource::Album(a.id),
+                if self.album_fav_only.get() {
+                    TrackSource::List(TrackList::Detail)
+                } else {
+                    TrackSource::Album(a.id)
+                },
             ),
             DetailView::Artist(a) => (TrackSource::Artist(a.id), TrackSource::Artist(a.id)),
             DetailView::Playlist(_) | DetailView::Versions { .. } => (

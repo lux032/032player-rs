@@ -414,6 +414,8 @@ impl Core {
         self.artist_groups = None;
         self.artist_credit_group = None;
         self.artist_credit_all = None;
+        self.open_album_tracks = None;
+        self.pending_album_favorites.clear();
         self.set_list(TrackList::ArtistCredits, Vec::new());
         let seq = self.next_seq(Target::Detail);
         let versions_title = match key {
@@ -877,8 +879,20 @@ impl Core {
                 ));
                 self.emit_playlists();
             }
-            Loaded::Detail(view, tracks, tags, artist_credits) => {
+            Loaded::Detail(view, mut tracks, tags, artist_credits) => {
                 let view = *view;
+                if matches!(&view, DetailView::Album(_)) {
+                    let pending = std::mem::take(&mut self.pending_album_favorites);
+                    if !pending.is_empty() {
+                        for track in &mut tracks {
+                            if let Some(&fav) = pending.get(&track.id) {
+                                track.is_favorite = fav;
+                            }
+                        }
+                    }
+                } else {
+                    self.pending_album_favorites.clear();
+                }
                 let mut items: Vec<_> = tracks.iter().map(track_item).collect();
                 for (item, tag) in items.iter_mut().zip(tags) {
                     item.tag = tag;
@@ -888,6 +902,19 @@ impl Core {
                         id: m.id,
                         rows: m.rows.clone(),
                     }),
+                    _ => None,
+                };
+                self.open_album_tracks = match &view {
+                    DetailView::Album(a) => {
+                        self.album_session_seq += 1;
+                        Some(super::OpenAlbumTracks {
+                            album_id: a.id,
+                            session: self.album_session_seq,
+                            tracks: tracks.clone(),
+                            favorites_only: false,
+                            soft_kept: HashSet::new(),
+                        })
+                    }
                     _ => None,
                 };
                 self.set_list(TrackList::Detail, tracks);
@@ -921,6 +948,16 @@ impl Core {
                     view,
                     tracks: items,
                 });
+                if let Some(album) = &self.open_album_tracks {
+                    let (favorite_count, favorite_duration) = album.favorite_summary();
+                    self.emit(Event::AlbumFavoriteSummary {
+                        album_id: album.album_id,
+                        session: album.session,
+                        total: album.tracks.len(),
+                        favorite_count,
+                        favorite_duration,
+                    });
+                }
                 if let Some(credits) = &self.artist_credit_all {
                     self.filter_artist_credits(credits.artist_id, "");
                 }
@@ -994,6 +1031,105 @@ impl Core {
             }
             home => self.home_loaded(home),
         }
+    }
+
+    /// Leaves the open album detail session (called when navigating to a regular
+    /// library page), canceling any pending album fetch and clearing cached rows.
+    pub(super) fn close_album_detail(&mut self) {
+        self.open_album_tracks = None;
+        self.pending_album_favorites.clear();
+        if matches!(self.open_detail, Some(DetailKey::Album(_))) {
+            self.open_detail = None;
+            self.next_seq(Target::Detail);
+            if let Some(handle) = self.target_tasks.remove(&Target::Detail) {
+                handle.abort();
+            }
+            if let Some(library) = self.library.as_mut() {
+                library.lists.remove(&TrackList::Detail);
+            }
+        }
+    }
+
+    /// Toggles favorites-only filtering on the open album detail page,
+    /// resetting any soft-kept unfavorited rows and syncing `TrackList::Detail`.
+    pub(super) fn set_album_favorites_only(&mut self, album_id: i64, favorites_only: bool) {
+        let Some(album) = self.open_album_tracks.as_mut() else {
+            return;
+        };
+        if album.album_id != album_id {
+            return;
+        }
+        album.favorites_only = favorites_only;
+        album.soft_kept.clear();
+        self.emit_open_album_tracks();
+    }
+
+    fn emit_open_album_tracks(&mut self) {
+        let Some(album) = self.open_album_tracks.as_ref() else {
+            return;
+        };
+        let album_id = album.album_id;
+        let session = album.session;
+        let favorites_only = album.favorites_only;
+        let total = album.tracks.len();
+        let (favorite_count, favorite_duration) = album.favorite_summary();
+        let soft_removed_ids = album.soft_removed_ids();
+        let visible = album.visible_tracks();
+        let items = visible.iter().map(track_item).collect();
+        self.set_list(TrackList::Detail, visible);
+        self.emit(Event::AlbumTracks {
+            album_id,
+            session,
+            favorites_only,
+            total,
+            favorite_count,
+            favorite_duration,
+            soft_removed_ids,
+            tracks: items,
+        });
+    }
+
+    /// Plays a specific track of the open album by track id (immune to filter
+    /// row shifts). When favorites-only is active, queues active favorites plus
+    /// the clicked track itself, skipping other soft-removed rows.
+    pub(super) fn play_album_track(&mut self, album_id: i64, track_id: i64) {
+        let Some(album) = self.open_album_tracks.as_ref() else {
+            return;
+        };
+        if album.album_id != album_id || !album.tracks.iter().any(|t| t.id == track_id) {
+            return;
+        }
+        let tracks: Vec<Track> = if album.favorites_only {
+            album
+                .tracks
+                .iter()
+                .filter(|t| t.is_favorite || t.id == track_id)
+                .cloned()
+                .collect()
+        } else {
+            album.tracks.clone()
+        };
+        let start = tracks.iter().position(|t| t.id == track_id).unwrap_or(0);
+        self.begin_play_intent();
+        self.fetched(tracks, Intent::play_at(start));
+    }
+
+    /// Plays from the clicked row index in a filtered album view: keeps all active
+    /// favorite tracks plus the clicked track itself (even if soft-removed),
+    /// skipping other soft-removed rows.
+    pub(super) fn play_filtered_album_track(&mut self, index: usize) {
+        let Some(clicked_id) = self
+            .library
+            .as_ref()
+            .and_then(|l| l.list(TrackList::Detail).get(index))
+            .map(|t| t.id)
+        else {
+            return;
+        };
+        let Some(album_id) = self.open_album_tracks.as_ref().map(|a| a.album_id) else {
+            return;
+        };
+        self.play_album_track(album_id, clicked_id);
     }
 
     /// Filters the open artist's backstage credited tracks by role ("" = all)
@@ -1087,6 +1223,7 @@ impl Core {
         if self.library.is_none() {
             return;
         }
+        let mut album_favorite_update: Option<bool> = None;
         if kind == FavoriteKind::Track {
             if let Some(library) = self.library.as_mut() {
                 lock_favorites(&library.favorite_tracks).invalidate();
@@ -1101,6 +1238,30 @@ impl Core {
                     track.is_favorite = favorite;
                 }
             }
+            if let Some(album) = &mut self.open_album_tracks {
+                let mut matched = false;
+                let mut was_favorite = false;
+                for track in album.tracks.iter_mut().filter(|track| track.id == id) {
+                    was_favorite |= track.is_favorite;
+                    track.is_favorite = favorite;
+                    matched = true;
+                }
+                if matched {
+                    if album.favorites_only {
+                        if favorite {
+                            album.soft_kept.remove(&id);
+                            album_favorite_update = Some(true);
+                        } else if was_favorite {
+                            album.soft_kept.insert(id);
+                            album_favorite_update = Some(true);
+                        }
+                    } else {
+                        album_favorite_update = Some(false);
+                    }
+                }
+            } else if matches!(self.open_detail, Some(DetailKey::Album(_))) {
+                self.pending_album_favorites.insert(id, favorite);
+            }
             if let Some(home) = &mut self.home {
                 home.set_track_favorite(id, favorite);
             }
@@ -1108,6 +1269,22 @@ impl Core {
             self.schedule_queue_save();
         }
         self.emit(Event::Favorite { kind, id, favorite });
+        match album_favorite_update {
+            Some(true) => self.emit_open_album_tracks(),
+            Some(false) => {
+                if let Some(album) = &self.open_album_tracks {
+                    let (favorite_count, favorite_duration) = album.favorite_summary();
+                    self.emit(Event::AlbumFavoriteSummary {
+                        album_id: album.album_id,
+                        session: album.session,
+                        total: album.tracks.len(),
+                        favorite_count,
+                        favorite_duration,
+                    });
+                }
+            }
+            None => {}
+        }
         // The favorites page shows the new set.
         match kind {
             FavoriteKind::Album => {
@@ -1164,10 +1341,32 @@ impl Core {
             self.emit(Event::Notice("文件缺失，无法操作".into()));
             return;
         }
+        if let TrackSource::List(TrackList::Detail) = source
+            && let Some(album) = &self.open_album_tracks
+            && album.favorites_only
+        {
+            let active = album.active_tracks();
+            if active.is_empty() && matches!(intent, Intent::NewPlaylist { .. }) {
+                self.emit(Event::Notice("没有已收藏的曲目".into()));
+                return;
+            }
+            if matches!(intent, Intent::Play { .. }) {
+                self.begin_play_intent();
+            }
+            self.fetched(active, intent);
+            return;
+        }
         let tracks = match source {
             TrackSource::Track(list, index) => {
                 library.list(list).get(index).cloned().map(|t| vec![t])
             }
+            TrackSource::AlbumTrack { album_id, track_id } => self
+                .open_album_tracks
+                .as_ref()
+                .filter(|a| a.album_id == album_id)
+                .and_then(|a| a.tracks.iter().find(|t| t.id == track_id))
+                .cloned()
+                .map(|t| vec![t]),
             TrackSource::List(list) => Some(library.list(list).to_vec()),
             TrackSource::Queue => Some(
                 self.queue
@@ -1303,6 +1502,7 @@ impl Core {
                     result.map(|()| tracks)
                 }
                 TrackSource::Track(..)
+                | TrackSource::AlbumTrack { .. }
                 | TrackSource::List(_)
                 | TrackSource::Queue
                 | TrackSource::QueueItem(_) => Ok(Vec::new()),
