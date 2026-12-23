@@ -13,6 +13,7 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("repeat", "切换循环模式", "Ctrl+R"),
     ("queue", "显示 / 隐藏队列", "Ctrl+Q"),
     ("search", "搜索曲库", "Ctrl+K"),
+    ("miniMode", "切换小窗模式", "Ctrl+M"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,8 +100,16 @@ mod tests {
         assert_eq!(keys.binding("playPause"), "");
         // Missing non-conflicting action receives its default.
         assert_eq!(keys.binding("previous"), "Ctrl+Left");
+        assert_eq!(keys.binding("miniMode"), "Ctrl+M");
         // Missing action whose default is already taken by another action stays empty.
         assert_eq!(keys.binding("search"), "");
         assert_eq!(keys.binding("next"), "Ctrl+K");
+
+        // Conflict on Ctrl+M prevents overriding an existing user binding.
+        let mut taken: Shortcuts =
+            serde_json::from_str(r#"{"bindings":{"queue":"Ctrl+M"}}"#).unwrap();
+        taken.merge_defaults();
+        assert_eq!(taken.binding("queue"), "Ctrl+M");
+        assert_eq!(taken.binding("miniMode"), "");
     }
 }

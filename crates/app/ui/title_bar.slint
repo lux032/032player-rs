@@ -3,6 +3,8 @@ import { Icon, IconKind } from "controls.slint";
 
 component TitleNavButton inherits Rectangle {
     in property <IconKind> kind;
+    in property <string> label;
+    in property <bool> checkable: false;
     in property <bool> enabled: true;
     in property <bool> active: false;
     in property <bool> dimmed: false;
@@ -19,6 +21,16 @@ component TitleNavButton inherits Rectangle {
         : area.has-hover ? Theme.win-btn-hover
         : transparent;
     opacity: !root.enabled ? 0.28 : (root.dimmed && !area.has-hover) ? 0.55 : 1.0;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.active;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
 
     Icon {
         kind: root.kind;
@@ -237,6 +249,7 @@ export component TitleBar inherits Rectangle {
     callback unfocus-search();
     callback chrome-pressed();
     callback toggle-panel();
+    callback toggle-mini();
     callback window-drag();
     callback window-minimize();
     callback window-toggle-maximize();
@@ -251,13 +264,20 @@ export component TitleBar inherits Rectangle {
 
     property <bool> show-nav: root.logged-in && !root.full-open;
     property <bool> show-search: root.logged-in && !root.full-open;
+    property <bool> show-mini-btn: root.logged-in;
     property <bool> show-panel-btn: root.logged-in && !root.full-open;
+    property <bool> show-right-tools: root.show-mini-btn || root.show-panel-btn;
     property <length> nav-btn-h: root.wide ? 38px : 34px;
     property <length> nav-icon-sz: root.wide ? 20px : 18px;
+    property <length> mini-btn-w: root.wide ? 40px : 34px;
     property <length> panel-btn-w: root.wide ? 44px : 38px;
     property <length> caption-total-w: root.wide ? 168px : 144px;
     property <length> panel-gap: root.wide ? 10px : 8px;
-    property <length> right-w: (root.show-panel-btn ? (root.panel-btn-w + 2 * root.panel-gap + 1px) : 0px) + root.caption-total-w + root.resize-inset;
+    property <length> right-tools-w: (root.show-mini-btn ? root.mini-btn-w : 0px)
+        + (root.show-panel-btn ? root.panel-btn-w : 0px)
+        + (root.show-mini-btn && root.show-panel-btn ? 4px : 0px)
+        + (root.show-right-tools ? (2 * root.panel-gap + 1px) : 0px);
+    property <length> right-w: root.right-tools-w + root.caption-total-w + root.resize-inset;
     property <length> target-search-w: root.wide ? clamp(root.width * 0.26, 480px, 720px) : 440px;
     property <length> search-w: min(root.target-search-w, max(220px, root.width - root.right-w - (root.small ? 116px : 280px)));
     property <length> search-x: clamp(root.small ? 102px : 220px, (root.width - root.search-w) / 2, root.width - root.right-w - root.search-w - 16px);
@@ -373,6 +393,7 @@ export component TitleBar inherits Rectangle {
             btn-height: root.nav-btn-h;
             icon-size: root.nav-icon-sz;
             kind: IconKind.back;
+            label: "返回上一页";
             enabled: root.can-go-back && !root.modal-open;
             dimmed: !root.window-active;
             clicked => {
@@ -386,6 +407,7 @@ export component TitleBar inherits Rectangle {
             btn-height: root.nav-btn-h;
             icon-size: root.nav-icon-sz;
             kind: IconKind.chevron-down;
+            label: "收起全屏播放器";
             enabled: !root.modal-open;
             dimmed: !root.window-active;
             clicked => {
@@ -435,7 +457,7 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // Right slot: now-playing panel toggle + divider + native-style caption buttons.
+    // Right slot: mini-mode button + now-playing panel toggle + divider + caption buttons.
     right-group := HorizontalLayout {
         x: parent.width - self.width;
         y: 0px;
@@ -444,21 +466,42 @@ export component TitleBar inherits Rectangle {
         spacing: 0px;
         alignment: end;
 
-        if root.show-panel-btn: HorizontalLayout {
+        if root.show-right-tools: HorizontalLayout {
             padding-right: root.panel-gap;
-            spacing: root.panel-gap;
-            TitleNavButton {
-                y: (parent.height - self.height) / 2;
-                btn-width: root.panel-btn-w;
-                btn-height: root.nav-btn-h;
-                icon-size: root.nav-icon-sz;
-                kind: IconKind.panel-right;
-                enabled: !root.modal-open;
-                active: root.panel-open;
-                dimmed: !root.window-active;
-                clicked => {
-                    root.toggle-panel();
+            spacing: 0px;
+            HorizontalLayout {
+                spacing: 4px;
+                if root.show-mini-btn: TitleNavButton {
+                    y: (parent.height - self.height) / 2;
+                    btn-width: root.mini-btn-w;
+                    btn-height: root.nav-btn-h;
+                    icon-size: root.nav-icon-sz;
+                    kind: IconKind.mini-player;
+                    label: "进入小窗模式";
+                    enabled: !root.modal-open;
+                    dimmed: !root.window-active;
+                    clicked => {
+                        root.toggle-mini();
+                    }
                 }
+                if root.show-panel-btn: TitleNavButton {
+                    y: (parent.height - self.height) / 2;
+                    btn-width: root.panel-btn-w;
+                    btn-height: root.nav-btn-h;
+                    icon-size: root.nav-icon-sz;
+                    kind: IconKind.panel-right;
+                    label: root.panel-open ? "收起右侧面板" : "展开右侧面板";
+                    checkable: true;
+                    enabled: !root.modal-open;
+                    active: root.panel-open;
+                    dimmed: !root.window-active;
+                    clicked => {
+                        root.toggle-panel();
+                    }
+                }
+            }
+            Rectangle {
+                width: root.panel-gap;
             }
             Rectangle {
                 width: 1px;

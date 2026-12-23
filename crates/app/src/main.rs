@@ -282,6 +282,9 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(state) = ui::window_state() {
         core.send(Command::SetWindow(state));
     }
+    if let Some(mini) = ui::mini_window_state() {
+        core.send(Command::SetMiniWindow(mini));
+    }
     let _ = window.hide();
 
     tracing::info!("shutting down");

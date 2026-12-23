@@ -41,6 +41,7 @@
 | 均衡器 / 压缩器 | `settings/components/playback/eq-settings.tsx`、`mpv-settings.tsx` | - | - 不做（2026-11-06） |
 | 播放条：封面、标题、艺人、专辑、音质（`FLAC / 24bit / 48kHz`）、进度、音量、收藏 | `features/player/components/playerbar.tsx`、`renderer/utils/audio-quality.ts` | M0 / M4 | [x] |
 | 全屏播放器（原图封面不带 `size`，`size=0` 会被拒；宽屏三栏显示封面、歌词和队列，窄屏在接下来播放 / 歌词之间切换，不做可视化和配置弹窗） | `features/player/components/full-screen-player.tsx`、`ctrl` `getImageUrl` | M4 | [x] |
+| 小窗模式（方案 A1 固定 `404px` 极薄顶壳悬浮条：收起 `404x96` / 展开 `404x370`、单窗口原地切换与主/小窗几何隔离、置顶、顶壳输出状态、实时单句歌词副行、滚轮调音量 HUD、智能上下双向展开歌词/队列抽屉、顶壳位置 1 入口、快捷键 `Ctrl+M` 与托盘联动） | Rust 原生扩展（`openspec/changes/mini-player`） | M4 | [x] |
 
 ## 播放上报（apiRevision 3）
 
@@ -117,7 +118,7 @@
 | SMTC（Windows）/ MPRIS（Linux）/ macOS Now Playing、媒体键 | `main/features/linux/mpris.ts`、`main/features/core/player/media-keys.ts` | M1 | [x] `souvlaki` |
 | 托盘、最小化到托盘 | `main/index.ts` | M1 | [x] Windows；关闭到托盘（最小化到托盘未做），Linux 托盘未做 |
 | 单实例 | `main/index.ts` | M1 | [x] |
-| 窗口内快捷键及自定义（录入 / 清除 / 恢复默认 / 冲突检测） | `renderer/store/settings.store.ts` `hotkeys` | M4 | [x] 设置页；空格播放 / 暂停，切歌、进度、音量、随机、循环、队列、搜索 |
+| 窗口内快捷键及自定义（录入 / 清除 / 恢复默认 / 冲突检测） | `renderer/store/settings.store.ts` `hotkeys` | M4 | [x] 设置页；空格播放 / 暂停，切歌、进度、音量、随机、循环、队列、搜索、切换小窗（`Ctrl+M`） |
 | 全局快捷键 | `main/index.ts` | - | - 不做（2026-11-06） |
 | 更新提示（读本仓库 GitHub Releases，只提示和给链接） | `main/fork-config.ts` | M4 | [x] |
 | 设置导出 / 导入 | `renderer/components/export-import-settings-modal/` | 待定 | [ ] |

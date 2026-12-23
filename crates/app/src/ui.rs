@@ -435,10 +435,16 @@ struct Ui {
     last_scale: Cell<f32>,
     /// Window size seen last while shown and not minimized (saved on quit).
     window_state: Cell<client_core::WindowState>,
+    /// Compact mini-player anchor position and preferences (strictly isolated
+    /// from `window_state`).
+    mini_window: Cell<client_core::MiniWindowState>,
     /// The whole queue (play order) and the current position; the queue
     /// model holds the entries matching the queue search.
     queue_all: RefCell<(Vec<client_core::QueueEntry>, Option<usize>)>,
     queue_search: RefCell<String>,
+    /// Main queue search text suspended while in mini-player mode so the mini
+    /// drawer always displays the full unfiltered playback-order queue.
+    saved_queue_search: RefCell<Option<String>>,
     /// Queue thumbnails by artwork path (40px; queues repeat albums).
     queue_covers: Rc<RefCell<QueueCoverCache>>,
     /// Artwork path of each row in the queue model.
@@ -653,10 +659,23 @@ impl Ui {
     }
 
     /// Remembers the window size and position; a maximized window keeps
-    /// the ones it had before maximizing.
+    /// the ones it had before maximizing. While in mini-player mode, updates
+    /// only the isolated `mini_window` anchor and never overwrites `window_state`.
     fn record_window(&self, w: &AppWindow) {
         let win = w.window();
         if !win.is_visible() || crate::window_chrome::is_minimized(w) {
+            return;
+        }
+        if w.get_mini_mode() {
+            if let Some((x, y)) = crate::window_chrome::current_mini_anchor(w) {
+                let mut mini = self.mini_window.get();
+                mini.x = Some(x);
+                mini.y = Some(y);
+                self.mini_window.set(mini);
+            }
+            return;
+        }
+        if crate::window_chrome::is_restoring_main() {
             return;
         }
         let mut state = self.window_state.get();
@@ -671,6 +690,97 @@ impl Ui {
             (state.x, state.y) = (Some(pos.x), Some(pos.y));
         }
         self.window_state.set(state);
+    }
+
+    pub(super) fn toggle_mini_mode(&self, w: &AppWindow) {
+        if !w.get_logged_in() {
+            return;
+        }
+        if w.get_mini_mode() {
+            self.exit_mini_mode(w);
+        } else {
+            self.enter_mini_mode(w);
+        }
+    }
+
+    pub(super) fn enter_mini_mode(&self, w: &AppWindow) {
+        if !w.get_logged_in() || w.get_mini_mode() {
+            return;
+        }
+        self.dialog.set(None);
+        w.set_dialog(crate::DialogKind::None);
+        self.record_window(w);
+        // Temporarily clear any main-window queue filter so the mini drawer
+        // shows the complete unfiltered playback-order queue.
+        let prev_search = std::mem::take(&mut *self.queue_search.borrow_mut());
+        if !prev_search.is_empty() {
+            *self.saved_queue_search.borrow_mut() = Some(prev_search);
+            w.set_queue_search(SharedString::new());
+            self.show_queue(w);
+        }
+        let updated = crate::window_chrome::enter_mini_mode(w, self.mini_window.get());
+        self.mini_window.set(updated);
+        crate::system::sync_tray_mini_mode(true);
+    }
+
+    pub(super) fn exit_mini_mode(&self, w: &AppWindow) {
+        if !w.get_mini_mode() {
+            return;
+        }
+        self.record_window(w);
+        let mini = self.mini_window.get();
+        self.send(Command::SetMiniWindow(mini));
+        crate::window_chrome::exit_mini_mode(w, self.window_state.get());
+        crate::system::sync_tray_mini_mode(false);
+        if let Some(prev_search) = self.saved_queue_search.borrow_mut().take() {
+            *self.queue_search.borrow_mut() = prev_search.clone();
+            w.set_queue_search(prev_search.into());
+            self.show_queue(w);
+        }
+        // Refresh full-size covers on the next turn in case tracks changed while
+        // the main UI was unmounted in mini-player mode.
+        let _ = slint::invoke_from_event_loop(|| {
+            with_ui(|ui, w| {
+                if !w.get_mini_mode() {
+                    let artwork = ui
+                        .now
+                        .borrow()
+                        .as_ref()
+                        .map(|n| n.artwork.clone())
+                        .unwrap_or_default();
+                    ui.load_now_large(w, &artwork);
+                    ui.full_changed(w);
+                    ui.reload_detail_cover(w);
+                }
+            });
+        });
+    }
+
+    pub(super) fn toggle_mini_pinned(&self, w: &AppWindow) {
+        let next = !w.get_mini_pinned();
+        w.set_mini_pinned(next);
+        let mut mini = self.mini_window.get();
+        mini.always_on_top = next;
+        self.mini_window.set(mini);
+        crate::window_chrome::set_mini_always_on_top(w, next);
+        self.send(Command::SetMiniWindow(mini));
+    }
+
+    pub(super) fn set_mini_drawer(&self, w: &AppWindow, tab: i32) {
+        if !w.get_mini_mode() {
+            return;
+        }
+        self.record_window(w);
+        crate::window_chrome::set_mini_drawer(w, tab);
+    }
+
+    pub(super) fn toggle_mini_lyric_sub(&self, w: &AppWindow) {
+        let next = !w.get_mini_lyric_sub();
+        w.set_mini_lyric_sub(next);
+        let mut mini = self.mini_window.get();
+        mini.show_lyric_sub = next;
+        self.mini_window.set(mini);
+        self.send(Command::SetMiniWindow(mini));
     }
 
     fn begin_restore(&self, w: &AppWindow) {
@@ -743,6 +853,32 @@ pub fn window_state() -> Option<client_core::WindowState> {
         state = Some(ui.window_state.get());
     });
     state
+}
+
+/// Compact mini-player state to save on quit (`None` before the UI is installed).
+pub fn mini_window_state() -> Option<client_core::MiniWindowState> {
+    let mut state = None;
+    with_ui(|ui, w| {
+        ui.record_window(w);
+        state = Some(ui.mini_window.get());
+    });
+    state
+}
+
+/// Toggles between the main window and mini-player (used by Windows tray actions).
+#[cfg(windows)]
+pub fn toggle_mini_mode() {
+    with_ui(|ui, w| ui.toggle_mini_mode(w));
+}
+
+/// Exits mini-player back to the full main window if currently active.
+#[cfg(windows)]
+pub fn exit_mini_mode_if_active() {
+    with_ui(|ui, w| {
+        if w.get_mini_mode() {
+            ui.exit_mini_mode(w);
+        }
+    });
 }
 
 /// Hides `LoginView` while startup restore / auto-login checks saved credentials.

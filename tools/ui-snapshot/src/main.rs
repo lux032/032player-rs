@@ -1191,6 +1191,11 @@ fn main() {
         return;
     }
 
+    if std::env::var("UI_SNAPSHOT_ONLY").as_deref() == Ok("mini-player") {
+        mini_player_snapshots(&def, &window, &out);
+        return;
+    }
+
     // Login.
     let inst = create(&def);
     inst.show().unwrap();
@@ -2236,6 +2241,7 @@ fn main() {
                 ("切换循环模式", "Ctrl+R"),
                 ("显示 / 隐藏队列", "Ctrl+Q"),
                 ("搜索曲库", "Ctrl+K"),
+                ("切换小窗模式", "Ctrl+M"),
             ]
             .into_iter()
             .map(|(title, binding)| st(&[("title", s(title)), ("binding", s(binding))]))
@@ -2717,7 +2723,189 @@ fn main() {
     set(&inst, "theme-mode", n(1.0));
     inst.hide().unwrap();
 
+    mini_player_snapshots(&def, &window, &out);
+
     wide::run(&def, &window, &out);
+}
+
+fn mini_player_snapshots(
+    def: &slint_interpreter::ComponentDefinition,
+    window: &MinimalSoftwareWindow,
+    out: &str,
+) {
+    let inst = create(def);
+    inst.show().unwrap();
+    set(&inst, "logged-in", Value::Bool(true));
+    set(&inst, "has-track", Value::Bool(true));
+    set(&inst, "playing-id", n(1.0));
+    set(&inst, "np-title", s("群青"));
+    set(&inst, "np-artist", s("YOASOBI"));
+    set(&inst, "np-album", s("THE BOOK 2"));
+    set(&inst, "np-year", s("2021"));
+    set(&inst, "np-quality", s("FLAC 24/96"));
+    set(&inst, "np-cover", Value::Image(cover(0)));
+    set(&inst, "np-cover-large", Value::Image(cover(0)));
+    set(&inst, "full-cover", Value::Image(cover(0)));
+    set(&inst, "np-favorite", Value::Bool(true));
+    set(&inst, "paused", Value::Bool(false));
+    set_g(&inst, "Playback", "paused", Value::Bool(false));
+    set(&inst, "position-ms", n(112_000.0));
+    set(&inst, "duration-ms", n(248_000.0));
+    set(&inst, "position-text", s("1:52"));
+    set(&inst, "duration-text", s("4:08"));
+    set(&inst, "volume", n(78.0));
+    set(&inst, "exclusive", Value::Bool(true));
+    set(&inst, "exclusive-mode", n(2.0));
+    set(&inst, "asio-fallback", Value::Bool(false));
+    set(&inst, "search-shortcut", s("Ctrl+K"));
+    set(&inst, "page", n(0.0));
+    set(&inst, "panel-open", Value::Bool(true));
+
+    // Verify Position 1 mini-player entry in narrow 960x600 and full-screen TitleBar.
+    render(
+        window,
+        PhysicalSize::new(960, 600),
+        &format!("{out}/titlebar-narrow-mini.png"),
+    );
+    set(&inst, "full-open", Value::Bool(true));
+    set(&inst, "full-tab", n(2.0));
+    render(
+        window,
+        PhysicalSize::new(1280, 800),
+        &format!("{out}/titlebar-full-mini.png"),
+    );
+    set(&inst, "full-open", Value::Bool(false));
+
+    // Bilingual lyrics and dual-zone queue for the mini drawers.
+    let translated = lyrics();
+    if let Value::Model(m) = &translated {
+        for i in 0..m.row_count() {
+            if let Some(Value::Struct(mut row)) = m.row_data(i) {
+                row.set_field("translation".into(), s("像是沉没、像是融化一般"));
+                m.set_row_data(i, Value::Struct(row));
+            }
+        }
+    }
+    set(&inst, "lyrics", translated);
+    set(&inst, "lyrics-synced", Value::Bool(true));
+    set(&inst, "lyrics-active", n(2.0));
+    set(&inst, "lyrics-source", s("LRC"));
+    set(&inst, "lyrics-can-translate", Value::Bool(true));
+    set(&inst, "lyrics-translation-shown", Value::Bool(true));
+    set(&inst, "np-lyric-line", s("「さよなら」だけだった"));
+
+    let q_rows = model(vec![
+        st(&[
+            ("kind", n(0.0)),
+            ("uid", n(1.0)),
+            ("play-index", n(0.0)),
+            ("number", n(1.0)),
+            ("title", s("群青")),
+            ("artist", s("YOASOBI")),
+            ("duration", s("4:08")),
+            ("cover", Value::Image(cover(0))),
+            ("is-auto", Value::Bool(false)),
+            ("reason", s("")),
+            ("album-id", n(1.0)),
+            ("has-artists", Value::Bool(true)),
+        ]),
+        st(&[
+            ("kind", n(1.0)),
+            ("uid", n(0.0)),
+            ("play-index", n(1.0)),
+            ("number", n(0.0)),
+            ("title", s("")),
+            ("artist", s("")),
+            ("duration", s("")),
+            ("cover", Value::Image(Image::default())),
+            ("is-auto", Value::Bool(true)),
+            ("reason", s("")),
+            ("album-id", n(0.0)),
+            ("has-artists", Value::Bool(false)),
+        ]),
+        st(&[
+            ("kind", n(0.0)),
+            ("uid", n(2.0)),
+            ("play-index", n(1.0)),
+            ("number", n(2.0)),
+            ("title", s("RE:I AM - Movie Edit")),
+            ("artist", s("Aimer / 澤野弘之")),
+            ("duration", s("5:44")),
+            ("cover", Value::Image(cover(1))),
+            ("is-auto", Value::Bool(true)),
+            ("reason", s("同作曲 · 澤野弘之")),
+            ("album-id", n(2.0)),
+            ("has-artists", Value::Bool(true)),
+        ]),
+        st(&[
+            ("kind", n(0.0)),
+            ("uid", n(3.0)),
+            ("play-index", n(2.0)),
+            ("number", n(3.0)),
+            ("title", s("Billow (Acoustic Horizon Mix)")),
+            ("artist", s("haruka nakamura")),
+            ("duration", s("3:35")),
+            ("cover", Value::Image(cover(2))),
+            ("is-auto", Value::Bool(true)),
+            ("reason", s("听感相似")),
+            ("album-id", n(3.0)),
+            ("has-artists", Value::Bool(true)),
+        ]),
+    ]);
+    set(&inst, "queue", q_rows);
+    set(&inst, "queue-current", n(0.0));
+    set(&inst, "queue-total", n(3.0));
+    set_g(&inst, "RadioState", "supported", Value::Bool(true));
+    set_g(&inst, "RadioState", "auto-play", Value::Bool(true));
+
+    // Enter mini-mode: collapsed dark (404x96).
+    let collapsed = PhysicalSize::new(404, 96);
+    let expanded = PhysicalSize::new(404, 370);
+    set(&inst, "mini-mode", Value::Bool(true));
+    set(&inst, "mini-pinned", Value::Bool(true));
+    set(&inst, "mini-lyric-sub", Value::Bool(true));
+    set(&inst, "mini-drawer", n(0.0));
+    set(&inst, "mini-expand-up", Value::Bool(false));
+    render(window, collapsed, &format!("{out}/mini-dark.png"));
+
+    // Downward expanded lyrics drawer (404x370).
+    set(&inst, "mini-drawer", n(1.0));
+    set(&inst, "mini-expand-up", Value::Bool(false));
+    render(window, expanded, &format!("{out}/mini-lyrics-down.png"));
+
+    // Upward expanded queue drawer (404x370, drawer above 26px top bar).
+    set(&inst, "mini-drawer", n(2.0));
+    set(&inst, "mini-expand-up", Value::Bool(true));
+    render(window, expanded, &format!("{out}/mini-queue-up.png"));
+
+    // Light theme collapsed + WASAPI exclusive.
+    set(&inst, "mini-drawer", n(0.0));
+    set(&inst, "mini-expand-up", Value::Bool(false));
+    set(&inst, "theme-mode", n(2.0));
+    set(&inst, "exclusive-mode", n(1.0));
+    render(window, collapsed, &format!("{out}/mini-light.png"));
+    set(&inst, "theme-mode", n(1.0));
+
+    // Instrumental fallback + Sonos badge.
+    set(&inst, "np-lyric-line", s(""));
+    set(&inst, "np-title", s("Billow (Acoustic Horizon Mix)"));
+    set(&inst, "np-artist", s("haruka nakamura"));
+    set(&inst, "np-album", s("Still Life"));
+    set(&inst, "np-cover", Value::Image(cover(2)));
+    set_g(&inst, "CastState", "output-id", s("RINCON_A"));
+    set_g(&inst, "CastState", "output-label", s("客厅"));
+    render(window, collapsed, &format!("{out}/mini-instrumental.png"));
+    set_g(&inst, "CastState", "output-id", s(""));
+    set_g(&inst, "CastState", "output-label", s(""));
+
+    // Empty (no track) state.
+    set(&inst, "has-track", Value::Bool(false));
+    set(&inst, "paused", Value::Bool(true));
+    set(&inst, "np-cover", Value::Image(Image::default()));
+    set(&inst, "mini-pinned", Value::Bool(false));
+    render(window, collapsed, &format!("{out}/mini-empty.png"));
+
+    inst.hide().unwrap();
 }
 
 fn lyrics_strings() -> Value {

@@ -8,6 +8,7 @@ import {
 } from "views.slint";
 import { PlayerBar } from "player_bar.slint";
 import { TitleBar } from "title_bar.slint";
+import { MiniPlayer } from "mini_player.slint";
 import {
     ListQuery, DetailInfo, ListToolbar, PageHeader, CardRows, DetailHeader, ArtistHeader, PromptDialog,
     ConfirmDialog, ReleaseGroupRow, CreditRoleTab, AlbumWorkRow, WorkUseRow, PersonRow, FactRow,
@@ -325,22 +326,38 @@ export component AppWindow inherits Window {
     title: "032player";
     icon: Theme.dark ? @image-url("../assets/icon.png") : @image-url("../assets/icon-light.png");
     no-frame: true;
-    resize-border-width: (root.window-maximized || root.disable-client-resize) ? 0px : 4px;
+    resize-border-width: (root.mini-mode || root.window-maximized || root.disable-client-resize) ? 0px : 4px;
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: 960px;
-    min-height: 600px;
+    min-width: root.mini-mode ? 404px : 960px;
+    max-width: root.mini-mode ? 404px : 100000px;
+    min-height: root.mini-mode ? root.mini-target-h : 600px;
+    max-height: root.mini-mode ? root.mini-target-h : 100000px;
     background: Theme.chrome;
     // Electron body text (Mantine `md`); fonts: `src/fonts.rs`.
     default-font-size: 14px;
     default-font-family: "Noto Sans SC";
+
+    // Compact Option A1 mini-player state (fixed 404px width; 96px collapsed / 370px expanded).
+    in-out property <bool> mini-mode: false;
+    in-out property <bool> mini-pinned: true;
+    // 0: collapsed, 1: lyrics, 2: queue
+    in-out property <int> mini-drawer: 0;
+    in-out property <bool> mini-expand-up: false;
+    in-out property <bool> mini-lyric-sub: true;
+    in property <string> np-lyric-line;
+    property <length> mini-target-h: root.mini-drawer != 0 ? 370px : 96px;
+    callback toggle-mini-mode();
+    callback mini-toggle-pinned();
+    callback mini-set-drawer(int);
+    callback mini-toggle-lyric-sub();
 
     // Integrated window chassis state (synced from winit events in `window_chrome.rs`).
     in-out property <bool> window-active: true;
     in-out property <bool> window-maximized: false;
     // Disabled on platforms whose winit backend does not support drag_resize_window (macOS).
     in-out property <bool> disable-client-resize: false;
-    property <length> resize-inset: (root.window-maximized || root.disable-client-resize) ? 0px : 4px;
+    property <length> resize-inset: (root.mini-mode || root.window-maximized || root.disable-client-resize) ? 0px : 4px;
     out property <length> top-bar-h: round((root.wide ? 56px : 46px) / 1phx) * 1phx;
     callback window-drag();
     callback window-minimize();
@@ -352,7 +369,7 @@ export component AppWindow inherits Window {
         }
     }
     public function focus-top-search() {
-        if root.logged-in && !root.full-open && root.dialog == DialogKind.none {
+        if root.logged-in && !root.mini-mode && !root.full-open && root.dialog == DialogKind.none {
             title-bar.focus-search();
         }
     }
@@ -644,19 +661,25 @@ export component AppWindow inherits Window {
     out property <length> detail-art-side: round(Shell.detail-art / 1phx) * 1phx;
     callback detail-art-changed();
     changed detail-art-side => {
-        root.detail-art-changed();
+        if !root.mini-mode {
+            root.detail-art-changed();
+        }
     }
     callback np-art-changed();
     changed np-art-side => {
-        art-timer.running = true;
-        art-timer.restart();
+        if !root.mini-mode {
+            art-timer.running = true;
+            art-timer.restart();
+        }
     }
     art-timer := Timer {
         interval: 200ms;
         running: false;
         triggered => {
             self.running = false;
-            root.np-art-changed();
+            if !root.mini-mode {
+                root.np-art-changed();
+            }
         }
     }
     // Lightweight breadcrumb shown on the left side of the custom TitleBar.
@@ -674,14 +697,16 @@ export component AppWindow inherits Window {
                 + (root.detail.title != "" ? " / " + root.detail.title : ""))
         : "";
 
+    property <bool> pending-top-search: false;
     top-search-debounce := Timer {
         interval: 300ms;
         running: false;
         triggered => {
             self.running = false;
-            if !root.logged-in || root.full-open || root.dialog != DialogKind.none {
+            if !root.logged-in || root.mini-mode || root.full-open || root.dialog != DialogKind.none {
                 return;
             }
+            root.pending-top-search = false;
             if SearchState.query-input != "" && root.page != 6 {
                 root.navigate(6, 0);
             }
@@ -742,6 +767,7 @@ export component AppWindow inherits Window {
         ContextMenuState.close();
         root.recording-shortcut = -1;
         top-search-debounce.running = false;
+        root.pending-top-search = false;
         if root.page == 6 && SearchState.active-query == "" && root.dialog == DialogKind.none {
             title-bar.focus-search();
         } else if root.page != 6 && title-bar.search-focused {
@@ -751,6 +777,7 @@ export component AppWindow inherits Window {
     changed logged-in => {
         top-search-debounce.running = false;
         if !root.logged-in {
+            root.pending-top-search = false;
             ContextMenuState.close();
             root.blur-search();
         }
@@ -767,6 +794,16 @@ export component AppWindow inherits Window {
         top-search-debounce.running = false;
         if root.full-open {
             root.blur-search();
+        }
+    }
+    changed mini-mode => {
+        ContextMenuState.close();
+        top-search-debounce.running = false;
+        if root.mini-mode {
+            root.blur-search();
+        } else if root.pending-top-search && root.logged-in && !root.full-open && root.dialog == DialogKind.none {
+            top-search-debounce.running = true;
+            top-search-debounce.restart();
         }
     }
     callback shortcut-key(KeyEvent) -> bool;
@@ -887,13 +924,19 @@ export component AppWindow inherits Window {
                 }
                 return reject;
             }
-            if root.logged-in && root.full-open && e.text == Key.Escape {
+            if root.logged-in && root.mini-mode && root.mini-drawer != 0 && e.text == Key.Escape {
+                if !e.repeat {
+                    root.mini-set-drawer(0);
+                }
+                return accept;
+            }
+            if root.logged-in && !root.mini-mode && root.full-open && e.text == Key.Escape {
                 if !e.repeat {
                     root.close-full();
                 }
                 return accept;
             }
-            if root.logged-in && root.page == 6 && root.can-go-back && e.text == Key.Escape {
+            if root.logged-in && !root.mini-mode && root.page == 6 && root.can-go-back && e.text == Key.Escape {
                 if !e.repeat {
                     root.go-back();
                 }
@@ -962,7 +1005,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.logged-in: VerticalLayout {
+    if root.logged-in && !root.mini-mode: VerticalLayout {
         x: 0px;
         y: root.top-bar-h;
         width: root.width;
@@ -2768,7 +2811,7 @@ export component AppWindow inherits Window {
 
     // Right "now playing" panel (D2): docked beside the pages inside the
     // chassis, or an overlay drawer on narrow windows.
-    if root.logged-in && root.panel-shown: right := Rectangle {
+    if root.logged-in && !root.mini-mode && root.panel-shown: right := Rectangle {
         x: round((root.width - self.width - 8px) / 1phx) * 1phx;
         y: root.top-bar-h;
         width: root.panel-w;
@@ -2893,7 +2936,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.logged-in && root.full-open: full := FullScreenPlayer {
+    if root.logged-in && !root.mini-mode && root.full-open: full := FullScreenPlayer {
         x: 8px;
         y: root.top-bar-h;
         width: root.width - 16px;
@@ -3043,7 +3086,7 @@ export component AppWindow inherits Window {
 
     // Modals sit below the custom TitleBar so window dragging and caption
     // buttons stay responsive while a dialog is open.
-    if root.dialog != DialogKind.none: Rectangle {
+    if !root.mini-mode && root.dialog != DialogKind.none: Rectangle {
         x: 0px;
         y: root.top-bar-h;
         width: root.width;
@@ -3137,15 +3180,17 @@ export component AppWindow inherits Window {
 
     // Context menu sits below TitleBar in z-order so caption buttons and
     // dragging remain responsive even while a menu is open.
-    if ContextMenuState.open: ContextMenuOverlay {
+    if !root.mini-mode && ContextMenuState.open: ContextMenuOverlay {
         top-inset: root.top-bar-h;
     }
 
     // Integrated chrome TitleBar (Option D chassis: 56px wide/4K, 46px regular).
     title-bar := TitleBar {
+        visible: !root.mini-mode;
         x: 0px;
         y: 0px;
         width: root.width;
+        height: root.mini-mode ? 0px : root.top-bar-h;
         app-icon: root.icon;
         logged-in: root.logged-in;
         full-open: root.full-open;
@@ -3173,15 +3218,17 @@ export component AppWindow inherits Window {
             root.close-full();
         }
         search-edited => {
-            if !root.logged-in || root.full-open || root.dialog != DialogKind.none {
+            if !root.logged-in || root.mini-mode || root.full-open || root.dialog != DialogKind.none {
                 return;
             }
+            root.pending-top-search = true;
             top-search-debounce.running = true;
             top-search-debounce.restart();
         }
         search-accepted => {
             top-search-debounce.running = false;
-            if !root.logged-in || root.full-open || root.dialog != DialogKind.none {
+            root.pending-top-search = false;
+            if !root.logged-in || root.mini-mode || root.full-open || root.dialog != DialogKind.none {
                 return;
             }
             if root.page != 6 {
@@ -3192,7 +3239,8 @@ export component AppWindow inherits Window {
         }
         search-cleared => {
             top-search-debounce.running = false;
-            if !root.logged-in || root.full-open || root.dialog != DialogKind.none {
+            root.pending-top-search = false;
+            if !root.logged-in || root.mini-mode || root.full-open || root.dialog != DialogKind.none {
                 return;
             }
             if root.page == 6 {
@@ -3202,6 +3250,7 @@ export component AppWindow inherits Window {
         }
         search-escaped => {
             top-search-debounce.running = false;
+            root.pending-top-search = false;
             shortcut-scope.focus();
             if root.page == 6 && SearchState.query-input == "" && root.can-go-back {
                 root.go-back();
@@ -3214,6 +3263,11 @@ export component AppWindow inherits Window {
             ContextMenuState.close();
             root.blur-search();
             root.toggle-right-panel();
+        }
+        toggle-mini => {
+            ContextMenuState.close();
+            root.blur-search();
+            root.toggle-mini-mode();
         }
         window-drag => {
             ContextMenuState.close();
@@ -3233,13 +3287,100 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Compact Option A1 mini-player (mounted exclusively while `mini-mode` is active).
+    if root.logged-in && root.mini-mode: MiniPlayer {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        app-icon: root.icon;
+        window-active: root.window-active;
+        pinned: root.mini-pinned;
+        drawer: root.mini-drawer;
+        expand-up: root.mini-expand-up;
+        lyric-sub: root.mini-lyric-sub;
+        has-track: root.has-track;
+        playing-id: root.playing-id;
+        title: root.np-title;
+        artist: root.np-artist;
+        album: root.np-album;
+        quality: root.np-quality;
+        cover: root.np-cover;
+        favorite: root.np-favorite;
+        paused: root.paused;
+        position-ms: root.position-ms;
+        duration-ms: root.duration-ms;
+        duration-text: root.duration-text;
+        volume <=> root.volume;
+        exclusive: root.exclusive;
+        exclusive-mode: root.exclusive-mode;
+        asio-fallback: root.asio-fallback;
+        active-lyric-line: root.np-lyric-line;
+        lyrics: root.lyrics;
+        lyrics-active: root.lyrics-active;
+        lyrics-synced: root.lyrics-synced;
+        lyrics-source: root.lyrics-source;
+        lyrics-can-translate: root.lyrics-can-translate;
+        lyrics-translation-shown: root.lyrics-translation-shown;
+        lyrics-reset-seq: root.lyrics-reset-seq;
+        queue: root.queue;
+        queue-current: root.queue-current;
+        queue-total: root.queue-total;
+        window-drag => {
+            root.window-drag();
+        }
+        window-close => {
+            root.window-close();
+        }
+        exit-mini => {
+            root.toggle-mini-mode();
+        }
+        toggle-pinned => {
+            root.mini-toggle-pinned();
+        }
+        set-drawer(tab) => {
+            root.mini-set-drawer(tab);
+        }
+        toggle-lyric-sub => {
+            root.mini-toggle-lyric-sub();
+        }
+        toggle-favorite => {
+            root.toggle-now-favorite();
+        }
+        toggle-pause => {
+            root.toggle-pause();
+        }
+        previous => {
+            root.previous();
+        }
+        next => {
+            root.next();
+        }
+        seek(ms) => {
+            root.seek(ms);
+        }
+        volume-changed(v) => {
+            root.volume = v;
+            root.volume-changed(v);
+        }
+        lyrics-seek(i) => {
+            root.lyrics-seek(i);
+        }
+        lyrics-tool(what) => {
+            root.lyrics-tool(what);
+        }
+        play-queue-item(uid) => {
+            root.play-queue-item(uid);
+        }
+    }
+
     } // shortcut-scope
 
     // Toast.
     if root.notice != "": Rectangle {
         x: (parent.width - self.width) / 2;
-        y: parent.height - root.bar-h - self.height - 16px;
-        width: min(560px, toast.preferred-width + 32px);
+        y: root.mini-mode ? 30px : parent.height - root.bar-h - self.height - 16px;
+        width: min(root.mini-mode ? 380px : 560px, toast.preferred-width + 32px);
         height: toast.preferred-height + 20px;
         border-radius: Theme.radius;
         background: Theme.raised;
@@ -3250,7 +3391,7 @@ export component AppWindow inherits Window {
             font-family: Fonts.family(self.text);
             color: Theme.text;
             wrap: word-wrap;
-            width: min(528px, self.preferred-width);
+            width: min(root.mini-mode ? 348px : 528px, self.preferred-width);
         }
     }
 

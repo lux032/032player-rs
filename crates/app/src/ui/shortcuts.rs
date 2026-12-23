@@ -108,7 +108,7 @@ pub(super) fn install(w: &AppWindow, settings: &Settings) {
     });
     let k = keys.clone();
     w.on_capture_global_shortcut(move |e| {
-        // Only intercept modifier-based global search bindings (e.g. Ctrl+K)
+        // Only intercept modifier-based global bindings (e.g. Ctrl+K / Ctrl+M)
         // ahead of focused editors so bare-letter typing is never disrupted.
         if !e.modifiers.control && !e.modifiers.alt {
             return false;
@@ -116,15 +116,26 @@ pub(super) fn install(w: &AppWindow, settings: &Settings) {
         let Some(key) = key_name(&e) else {
             return false;
         };
-        if k.borrow().action(&key) != Some("search") {
-            return false;
-        }
+        let action = match k.borrow().action(&key) {
+            Some("search") => "search",
+            Some("miniMode") => "miniMode",
+            _ => return false,
+        };
         if !e.repeat {
-            with_ui(|_, w| {
-                if w.get_full_open() {
-                    w.invoke_close_full();
+            with_ui(|ui, w| match action {
+                "search" => {
+                    if w.get_mini_mode() {
+                        ui.exit_mini_mode(w);
+                    }
+                    if w.get_full_open() {
+                        w.invoke_close_full();
+                    }
+                    w.invoke_focus_top_search();
                 }
-                w.invoke_focus_top_search();
+                "miniMode" => {
+                    ui.toggle_mini_mode(w);
+                }
+                _ => {}
             });
         }
         true
@@ -166,12 +177,24 @@ pub(super) fn install(w: &AppWindow, settings: &Settings) {
             "repeat" => {
                 w.invoke_cycle_repeat();
             }
-            "queue" => w.invoke_toggle_panel(true),
+            "queue" => {
+                if w.get_mini_mode() {
+                    ui.set_mini_drawer(w, if w.get_mini_drawer() == 2 { 0 } else { 2 });
+                } else {
+                    w.invoke_toggle_panel(true);
+                }
+            }
             "search" => {
+                if w.get_mini_mode() {
+                    ui.exit_mini_mode(w);
+                }
                 if w.get_full_open() {
                     w.invoke_close_full();
                 }
                 w.invoke_focus_top_search();
+            }
+            "miniMode" => {
+                ui.toggle_mini_mode(w);
             }
             _ => {}
         });

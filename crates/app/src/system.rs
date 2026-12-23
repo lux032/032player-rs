@@ -124,6 +124,8 @@ fn tray(dark: bool) -> Option<os::tray::Tray> {
     let result = Tray::new(icon.pixels.to_vec(), icon.width, icon.height, |action| {
         on_ui(move |s| match action {
             TrayAction::Show => s.show_window(),
+            TrayAction::ShowMain => s.show_main_window(),
+            TrayAction::ToggleMiniMode => s.toggle_mini_mode(),
             TrayAction::TogglePause => s.commander.send(Command::TogglePause),
             TrayAction::Next => s.commander.send(Command::Next),
             TrayAction::Previous => s.commander.send(Command::Previous),
@@ -168,6 +170,18 @@ pub fn sync_tray_theme(dark: bool) {
     });
 }
 
+/// Updates the Windows tray menu label for the mini-player toggle item.
+pub fn sync_tray_mini_mode(mini: bool) {
+    #[cfg(windows)]
+    with_system(|s| {
+        if let Some(tray) = s.tray.borrow().as_ref() {
+            tray.set_mini_mode(mini);
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = mini;
+}
+
 /// Shared close logic for both OS `on_close_requested` and custom title bar close.
 fn handle_close_request(w: &AppWindow) {
     // Record geometry before hiding: once hidden, `is_visible()` becomes
@@ -209,6 +223,33 @@ impl System {
         if let Some(w) = self.window.upgrade() {
             let _ = w.show();
             w.window().set_minimized(false);
+            crate::window_chrome::focus_and_sync(&w);
+        }
+    }
+
+    #[cfg(windows)]
+    fn show_main_window(&self) {
+        if let Some(w) = self.window.upgrade() {
+            // Stage main-window restoration and clear AlwaysOnTop before making
+            // a hidden mini-player visible so it never flashes at compact bounds.
+            crate::ui::exit_mini_mode_if_active();
+            let _ = w.show();
+            w.window().set_minimized(false);
+            crate::window_chrome::focus_and_sync(&w);
+        }
+    }
+
+    #[cfg(windows)]
+    fn toggle_mini_mode(&self) {
+        if let Some(w) = self.window.upgrade() {
+            if !w.window().is_visible() {
+                crate::ui::toggle_mini_mode();
+                let _ = w.show();
+                w.window().set_minimized(false);
+            } else {
+                w.window().set_minimized(false);
+                crate::ui::toggle_mini_mode();
+            }
             crate::window_chrome::focus_and_sync(&w);
         }
     }

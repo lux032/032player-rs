@@ -1,0 +1,1539 @@
+import { ListView } from "std-widgets.slint";
+import { ArtFit, Fonts, Theme } from "theme.slint";
+import { CastState, Icon, IconKind, PlayingBars, RadioState } from "controls.slint";
+import { LyricLine, QueueRow } from "queue_lyrics.slint";
+
+component MiniChromeBtn inherits Rectangle {
+    in property <IconKind> kind;
+    in property <string> label;
+    in property <bool> checkable: false;
+    in property <bool> active: false;
+    in property <bool> is-close: false;
+    in property <bool> dimmed: false;
+    in property <bool> enabled: true;
+    in property <length> icon-size: 13px;
+    callback clicked();
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    border-width: focus-scope.has-focus ? 1px : 0px;
+    border-color: Theme.accent;
+    background: !root.enabled ? transparent
+        : area.pressed
+            ? (root.is-close ? Theme.win-close-hover.darker(15%) : Theme.win-btn-active)
+            : area.has-hover
+                ? (root.is-close ? Theme.win-close-hover : Theme.win-btn-hover)
+                : root.active ? Theme.accent-dim : transparent;
+    opacity: !root.enabled ? 0.35 : (root.dimmed && !area.has-hover) ? 0.56 : 1.0;
+
+    focus-scope := FocusScope {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-checkable: root.checkable;
+        accessible-checked: root.active;
+        accessible-action-default => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+        key-pressed(e) => {
+            if root.enabled && !e.repeat && e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Icon {
+        x: round((parent.width - self.width) / 2 / 1phx) * 1phx;
+        y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
+        kind: root.kind;
+        width: root.icon-size;
+        height: root.icon-size;
+        color: area.has-hover && root.is-close ? #ffffff
+            : root.active ? Theme.accent-text
+            : area.has-hover ? Theme.text
+            : Theme.text-dim;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component MiniCtrlBtn inherits Rectangle {
+    in property <IconKind> kind;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> dimmed: false;
+    in property <length> icon-size: 15px;
+    callback clicked();
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border-width: focus-scope.has-focus ? 1px : 0px;
+    border-color: Theme.accent;
+    background: !root.enabled ? transparent
+        : area.pressed ? Theme.win-btn-active
+        : area.has-hover ? Theme.win-btn-hover
+        : transparent;
+    opacity: !root.enabled ? 0.35 : (root.dimmed && !area.has-hover) ? 0.56 : 1.0;
+
+    focus-scope := FocusScope {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-action-default => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+        key-pressed(e) => {
+            if root.enabled && !e.repeat && e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Icon {
+        x: round((parent.width - self.width) / 2 / 1phx) * 1phx;
+        y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
+        kind: root.kind;
+        width: root.icon-size;
+        height: root.icon-size;
+        color: area.has-hover ? Theme.text : Theme.text-dim;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component MiniDrawerPill inherits Rectangle {
+    in property <string> text;
+    in property <string> count;
+    in property <bool> selected;
+    callback clicked();
+    height: 24px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    border-width: focus-scope.has-focus ? 1px : 0px;
+    border-color: Theme.accent;
+    background: root.selected ? Theme.raised : area.has-hover ? Theme.surface-hover : transparent;
+
+    focus-scope := FocusScope {
+        accessible-role: tab;
+        accessible-label: root.count != "" ? (root.text + " " + root.count) : root.text;
+        accessible-item-selectable: true;
+        accessible-item-selected: root.selected;
+        accessible-action-default => {
+            root.clicked();
+        }
+        key-pressed(e) => {
+            if !e.repeat && e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+        Text {
+            text: root.text;
+            color: root.selected ? Theme.text : Theme.text-dim;
+            font-size: 12px;
+            font-weight: root.selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+        if root.count != "": Text {
+            text: root.count;
+            color: Theme.text-faint;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component MiniLyricsPane inherits Rectangle {
+    in property <[LyricLine]> lines;
+    in property <int> active: -1;
+    in property <bool> synced;
+    in property <bool> has-track;
+    in property <int> reset-seq: 0;
+    callback seek-line(int);
+    property <bool> following: true;
+    background: transparent;
+    clip: true;
+
+    if root.lines.length == 0: Rectangle {
+        width: 100%;
+        height: 100%;
+        Text {
+            text: root.has-track ? "纯音乐 / 暂无同步歌词" : "未在播放";
+            font-family: Fonts.family(self.text);
+            color: Theme.text-faint;
+            font-size: 12.5px;
+        }
+    }
+
+    if root.lines.length > 0 && root.synced: synced-flick := Flickable {
+        width: 100%;
+        height: 100%;
+        property <length> target;
+        property <bool> follow-state: root.following;
+        property <int> active-line: root.active;
+        property <int> reset-seq: root.reset-seq;
+        function recenter() {
+            self.content-y = -max(0px, min(self.target - self.height * 0.28, self.content-height - self.height));
+        }
+        content-height: synced-col.preferred-height;
+        init => {
+            root.following = true;
+        }
+        flicked => {
+            root.following = false;
+        }
+        changed follow-state => {
+            if self.follow-state {
+                if root.active < 0 {
+                    self.target = 0px;
+                }
+                self.recenter();
+            }
+        }
+        changed active-line => {
+            if self.active-line < 0 {
+                self.target = 0px;
+                if root.following {
+                    self.recenter();
+                }
+            }
+        }
+        changed reset-seq => {
+            root.following = true;
+            if root.active < 0 {
+                self.target = 0px;
+            }
+            self.recenter();
+        }
+        changed height => {
+            if root.following {
+                self.recenter();
+            }
+        }
+        animate content-y { duration: 320ms; easing: ease-out; }
+
+        synced-col := VerticalLayout {
+            width: synced-flick.width;
+            padding-top: synced-flick.height * 0.24;
+            padding-bottom: synced-flick.height * 0.42;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 7px;
+            for line[i] in root.lines: Rectangle {
+                property <bool> on: i == root.active;
+                function track() {
+                    if self.on {
+                        synced-flick.target = self.y;
+                        if root.following {
+                            synced-flick.recenter();
+                        }
+                    }
+                }
+                init => {
+                    self.track();
+                }
+                changed on => {
+                    self.track();
+                }
+                changed y => {
+                    self.track();
+                }
+                height: line-col.preferred-height;
+                border-radius: 6px;
+                background: line-area.has-hover ? Theme.surface-hover : transparent;
+                line-col := VerticalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 2px;
+                    Text {
+                        text: line.text;
+                        font-family: Fonts.family(self.text);
+                        wrap: word-wrap;
+                        font-size: on ? 15px : 13px;
+                        font-weight: on ? 750 : 600;
+                        color: on ? Theme.text : Theme.text-faint;
+                        animate color { duration: 220ms; }
+                    }
+                    if line.translation != "": Text {
+                        text: line.translation;
+                        font-family: Fonts.family(self.text);
+                        wrap: word-wrap;
+                        font-size: 11.5px;
+                        font-weight: 450;
+                        color: on ? Theme.text-dim : Theme.text-faint.with-alpha(0.75);
+                        animate color { duration: 220ms; }
+                    }
+                }
+                line-area := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.following = true;
+                        synced-flick.target = parent.y;
+                        synced-flick.recenter();
+                        root.seek-line(i);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.lines.length > 0 && !root.synced: plain-flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-height: plain-col.preferred-height;
+        property <int> reset-seq: root.reset-seq;
+        changed reset-seq => {
+            self.content-y = 0px;
+        }
+        plain-col := VerticalLayout {
+            width: plain-flick.width;
+            padding: 14px;
+            spacing: 7px;
+            for line in root.lines: VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: line.text;
+                    font-family: Fonts.family(self.text);
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text-dim;
+                }
+                if line.translation != "": Text {
+                    text: line.translation;
+                    font-family: Fonts.family(self.text);
+                    wrap: word-wrap;
+                    font-size: 11.5px;
+                    color: Theme.text-faint;
+                }
+            }
+        }
+    }
+
+    if root.lines.length > 0: Rectangle {
+        y: 0px;
+        width: 100%;
+        height: 20px;
+        background: @linear-gradient(180deg, Theme.panel 0%, Theme.panel.with-alpha(0) 100%);
+    }
+    if root.lines.length > 0: Rectangle {
+        y: parent.height - self.height;
+        width: 100%;
+        height: 20px;
+        background: @linear-gradient(0deg, Theme.panel 0%, Theme.panel.with-alpha(0) 100%);
+    }
+
+    if root.lines.length > 0 && root.synced: Rectangle {
+        visible: self.opacity > 0.01;
+        opacity: root.following ? 0 : 1;
+        animate opacity { duration: 150ms; }
+        x: (parent.width - self.width) / 2;
+        y: 8px;
+        height: 26px;
+        width: ret-txt.preferred-width + 22px;
+        border-radius: 13px;
+        border-width: 1px;
+        border-color: ret-area.has-hover ? Theme.accent : Theme.popover-border;
+        background: Theme.popover.with-alpha(0.94);
+        ret-txt := Text {
+            text: "回到当前歌词";
+            color: ret-area.has-hover ? Theme.accent-text : Theme.text;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+        ret-area := TouchArea {
+            enabled: !root.following;
+            mouse-cursor: pointer;
+            clicked => {
+                root.following = true;
+            }
+        }
+    }
+}
+
+component MiniQueuePane inherits Rectangle {
+    in property <[QueueRow]> rows;
+    in property <int> current: -1;
+    callback play(int);
+    property <bool> needs-locate: true;
+    property <int> locate-retries: 8;
+    property <length> row-h: 44px;
+    background: transparent;
+    clip: true;
+
+    public function locate() {
+        root.needs-locate = false;
+        if root.current >= 0 {
+            list.content-y = -min(
+                round(max(0px, root.current * root.row-h - (list.visible-height - root.row-h) / 2) / 1phx) * 1phx,
+                floor(max(0px, list.content-height - list.visible-height) / 1phx) * 1phx,
+            );
+        }
+    }
+
+    function try-locate() {
+        if root.needs-locate {
+            if root.current < 0 || root.rows.length == 0 {
+                root.needs-locate = false;
+            } else if list.visible-height > 0px && list.content-height >= root.rows.length * 36px - 1px {
+                root.locate();
+            }
+        }
+    }
+
+    init => {
+        root.try-locate();
+    }
+    changed visible => {
+        if self.visible {
+            root.needs-locate = true;
+            root.locate-retries = 8;
+            root.try-locate();
+        }
+    }
+
+    loc-timer := Timer {
+        interval: 16ms;
+        running: root.needs-locate;
+        triggered => {
+            root.try-locate();
+            if root.needs-locate {
+                root.locate-retries = root.locate-retries - 1;
+                if root.locate-retries <= 0 {
+                    root.locate();
+                }
+            }
+        }
+    }
+
+    if root.rows.length == 0: Rectangle {
+        width: 100%;
+        height: 100%;
+        Text {
+            text: "队列为空";
+            color: Theme.text-faint;
+            font-size: 12.5px;
+        }
+    }
+
+    list := ListView {
+        width: 100%;
+        height: 100%;
+        for row[i] in root.rows: Rectangle {
+            height: row.kind == 1 ? 30px : row.kind == 2 ? 56px : root.row-h;
+            background: transparent;
+
+            // Track row.
+            if row.kind == 0: Rectangle {
+                x: 6px;
+                y: 2px;
+                width: parent.width - 12px;
+                height: parent.height - 4px;
+                border-radius: 7px;
+                property <bool> on: i == root.current;
+                background: on ? Theme.accent-dim : row-area.has-hover ? Theme.surface-hover : transparent;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 8px;
+                    spacing: 9px;
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 5px;
+                        background: row.cover.width == 0 ? Theme.raised : transparent;
+                        Image {
+                            source: row.cover;
+                            width: ArtFit.width(32px, 32px, row.cover);
+                            height: ArtFit.height(32px, 32px, row.cover);
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            image-fit: ImageFit.cover;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: row.title;
+                            font-family: Fonts.family(self.text);
+                            color: on ? Theme.accent-text : Theme.text;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            spacing: 5px;
+                            alignment: start;
+                            Text {
+                                text: row.artist;
+                                font-family: Fonts.family(self.text);
+                                color: Theme.text-faint;
+                                font-size: 11px;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                            }
+                            if row.reason != "": Rectangle {
+                                horizontal-stretch: 0;
+                                height: 15px;
+                                width: min(110px, reason-txt.preferred-width + 10px);
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: Theme.raised;
+                                reason-txt := Text {
+                                    x: 5px;
+                                    width: parent.width - 10px;
+                                    text: row.reason;
+                                    font-family: Fonts.family(self.text);
+                                    color: Theme.text-dim;
+                                    font-size: 10px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    if on: PlayingBars {
+                        width: 12px;
+                        height: 11px;
+                        y: (parent.height - self.height) / 2;
+                        bar-color: Theme.accent;
+                    }
+                    if !on: Text {
+                        text: row.duration;
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+                row-area := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.play(row.uid);
+                    }
+                }
+            }
+
+            // Dual-zone auto-similar divider.
+            if row.kind == 1: HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+                Text {
+                    text: "接下来 · 相似续播";
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 20px;
+                    width: ref-txt.preferred-width + 12px;
+                    border-radius: 4px;
+                    background: ref-area.has-hover ? Theme.accent-dim : transparent;
+                    ref-txt := Text {
+                        text: RadioState.loading ? "加载中…" : "换一批";
+                        color: Theme.accent-text;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                    ref-area := TouchArea {
+                        enabled: !RadioState.loading;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            RadioState.refresh-batch();
+                        }
+                    }
+                }
+            }
+
+            // Tail status card.
+            if row.kind == 2: Rectangle {
+                x: 8px;
+                y: 4px;
+                width: parent.width - 16px;
+                height: parent.height - 8px;
+                border-radius: 7px;
+                background: Theme.bg;
+                border-width: 1px;
+                border-color: RadioState.tail-error ? Theme.danger.with-alpha(0.35) : Theme.border;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: RadioState.tail-title;
+                            color: RadioState.tail-error ? Theme.danger : Theme.text-dim;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        if RadioState.tail-subtitle != "": Text {
+                            text: RadioState.tail-subtitle;
+                            color: Theme.text-faint;
+                            font-size: 10.5px;
+                            overflow: elide;
+                        }
+                    }
+                    if RadioState.tail-action-label != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 24px;
+                        width: cta-txt.preferred-width + 14px;
+                        border-radius: 6px;
+                        background: RadioState.tail-primary ? Theme.accent
+                            : cta-area.has-hover ? Theme.surface-hover : Theme.raised;
+                        cta-txt := Text {
+                            text: RadioState.tail-action-label;
+                            color: RadioState.tail-primary ? #ffffff : Theme.text;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        cta-area := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if RadioState.tail-action-kind == "enable" {
+                                    RadioState.toggle-auto-play(true);
+                                } else if RadioState.tail-action-kind == "sequential" {
+                                    RadioState.switch-sequential();
+                                } else if RadioState.tail-action-kind == "load-more" {
+                                    RadioState.load-more();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Option A1 compact mini-player (fixed 404px width; 96px collapsed, 370px with drawer).
+export component MiniPlayer inherits Rectangle {
+    in property <image> app-icon;
+    in property <bool> window-active: true;
+    in property <bool> pinned: true;
+    // 0: collapsed, 1: lyrics, 2: queue
+    in property <int> drawer: 0;
+    in property <bool> expand-up: false;
+    in property <bool> lyric-sub: true;
+
+    in property <bool> has-track;
+    in property <int> playing-id: -1;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> album;
+    in property <string> quality;
+    in property <image> cover;
+    in property <bool> favorite;
+    in property <bool> paused: true;
+    in property <int> position-ms;
+    in property <int> duration-ms;
+    in property <string> duration-text: "0:00";
+    in-out property <float> volume: 100;
+    in property <bool> exclusive;
+    in property <int> exclusive-mode;
+    in property <bool> asio-fallback;
+
+    in property <string> active-lyric-line;
+    in property <[LyricLine]> lyrics;
+    in property <int> lyrics-active: -1;
+    in property <bool> lyrics-synced;
+    in property <string> lyrics-source;
+    in property <bool> lyrics-can-translate;
+    in property <bool> lyrics-translation-shown;
+    in property <int> lyrics-reset-seq: 0;
+
+    in property <[QueueRow]> queue;
+    in property <int> queue-current: -1;
+    in property <int> queue-total: 0;
+
+    callback window-drag();
+    callback window-close();
+    callback exit-mini();
+    callback toggle-pinned();
+    callback set-drawer(int);
+    callback toggle-lyric-sub();
+    callback toggle-favorite();
+    callback toggle-pause();
+    callback previous();
+    callback next();
+    callback seek(int);
+    callback volume-changed(float);
+    callback lyrics-seek(int);
+    callback lyrics-tool(string);
+    callback play-queue-item(int);
+
+    property <bool> drawer-open: root.drawer != 0;
+    property <bool> show-up: root.drawer-open && root.expand-up;
+    property <length> bar-top: root.show-up ? 274px : 0px;
+    property <bool> show-lyric-in-sub: root.has-track && root.lyric-sub && root.active-lyric-line != "";
+    property <string> artist-album: root.album != "" ? (root.artist + " · " + root.album) : root.artist;
+    property <bool> cast-active: CastState.output-id != "";
+    property <bool> excl-active: root.exclusive && !root.cast-active;
+    property <string> status-label: !root.has-track ? "032player"
+        : root.cast-active ? (
+            "Sonos · " + CastState.output-label
+            + (root.quality != "" ? (" · " + root.quality) : "")
+        )
+        : root.excl-active ? (
+            (root.exclusive-mode == 2 ? (root.asio-fallback ? "WASAPI" : "ASIO") : "独占")
+            + (root.quality != "" ? (" · " + root.quality) : "")
+        )
+        : root.quality != "" ? root.quality : "032player";
+
+    // Wheel volume HUD state.
+    property <bool> vol-hud-visible: false;
+    function bump-volume(delta: float) {
+        root.volume = clamp(root.volume + delta, 0, 100);
+        root.volume-changed(root.volume);
+        root.vol-hud-visible = true;
+        vol-hud-timer.running = true;
+        vol-hud-timer.restart();
+    }
+    vol-hud-timer := Timer {
+        interval: 1100ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.vol-hud-visible = false;
+        }
+    }
+
+    // Bottom edge seek bar preview state.
+    property <bool> seek-dragging: false;
+    changed playing-id => {
+        root.seek-dragging = false;
+    }
+    changed has-track => {
+        if !root.has-track {
+            root.seek-dragging = false;
+        }
+    }
+    changed duration-ms => {
+        if root.duration-ms <= 0 {
+            root.seek-dragging = false;
+        }
+    }
+    property <float> seek-drag-ratio: 0;
+    property <float> seek-hover-ratio: 0;
+    property <float> seek-shown: !root.has-track ? 0
+        : root.seek-dragging ? root.seek-drag-ratio
+        : root.duration-ms > 0 ? clamp(root.position-ms / root.duration-ms, 0, 1) : 0;
+    property <int> seek-preview-ms: round((root.seek-dragging ? root.seek-drag-ratio : root.seek-hover-ratio) * root.duration-ms);
+    property <int> preview-secs: max(0, floor(root.seek-preview-ms / 1000));
+    property <int> preview-h: floor(root.preview-secs / 3600);
+    property <int> preview-m: mod(floor(root.preview-secs / 60), 60);
+    property <int> preview-s: mod(root.preview-secs, 60);
+    property <string> preview-text: root.preview-h > 0
+        ? root.preview-h + ":" + (root.preview-m < 10 ? "0" : "") + root.preview-m + ":" + (root.preview-s < 10 ? "0" : "") + root.preview-s
+        : root.preview-m + ":" + (root.preview-s < 10 ? "0" : "") + root.preview-s;
+
+    background: Theme.chrome;
+
+    // 26px micro-chrome top bar: always at y=0 (down/collapsed) or y=274px (up)
+    // so the clicked drawer button stays pinned under the cursor.
+    Rectangle {
+        x: 0px;
+        y: root.bar-top;
+        width: root.width;
+        height: 26px;
+        background: transparent;
+
+        drag-area := TouchArea {
+            property <bool> press-active: false;
+            property <bool> drag-started: false;
+            property <length> press-x: 0px;
+            property <length> press-y: 0px;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.press-active = true;
+                    self.drag-started = false;
+                    self.press-x = self.mouse-x;
+                    self.press-y = self.mouse-y;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    self.press-active = false;
+                    self.drag-started = false;
+                }
+                if e.kind == PointerEventKind.cancel {
+                    self.press-active = false;
+                    self.drag-started = false;
+                }
+            }
+            moved => {
+                if self.pressed && self.press-active && !self.drag-started {
+                    if abs(self.mouse-x - self.press-x) >= 3px || abs(self.mouse-y - self.press-y) >= 3px {
+                        self.drag-started = true;
+                        self.press-active = false;
+                        root.window-drag();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            spacing: 6px;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 6px;
+                alignment: start;
+                Image {
+                    source: root.app-icon;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    image-fit: ImageFit.contain;
+                    opacity: root.window-active ? 1.0 : 0.56;
+                }
+                if root.has-track && (root.cast-active || root.excl-active): Rectangle {
+                    width: 5px;
+                    height: 5px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 2.5px;
+                    background: root.cast-active ? Theme.accent-text : Theme.ok;
+                    opacity: root.window-active ? 1.0 : 0.56;
+                }
+                Text {
+                    text: root.status-label;
+                    font-family: Fonts.family(self.text);
+                    color: root.has-track && root.cast-active ? Theme.accent-text
+                        : root.has-track && root.excl-active ? Theme.ok
+                        : Theme.text-faint;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    opacity: root.window-active ? 1.0 : 0.56;
+                }
+            }
+            HorizontalLayout {
+                spacing: 1px;
+                MiniChromeBtn {
+                    y: (parent.height - self.height) / 2;
+                    kind: IconKind.pin;
+                    label: root.pinned ? "取消置顶" : "窗口置顶";
+                    checkable: true;
+                    active: root.pinned;
+                    dimmed: !root.window-active;
+                    icon-size: 12.5px;
+                    clicked => {
+                        root.toggle-pinned();
+                    }
+                }
+                MiniChromeBtn {
+                    y: (parent.height - self.height) / 2;
+                    kind: IconKind.lyrics;
+                    label: "歌词抽屉";
+                    checkable: true;
+                    active: root.drawer == 1;
+                    dimmed: !root.window-active;
+                    icon-size: 13px;
+                    clicked => {
+                        root.set-drawer(root.drawer == 1 ? 0 : 1);
+                    }
+                }
+                MiniChromeBtn {
+                    y: (parent.height - self.height) / 2;
+                    kind: IconKind.queue;
+                    label: "播放队列抽屉";
+                    checkable: true;
+                    active: root.drawer == 2;
+                    dimmed: !root.window-active;
+                    icon-size: 13px;
+                    clicked => {
+                        root.set-drawer(root.drawer == 2 ? 0 : 2);
+                    }
+                }
+                Rectangle {
+                    width: 7px;
+                    Rectangle {
+                        x: 3px;
+                        y: (parent.height - self.height) / 2;
+                        width: 1px;
+                        height: 11px;
+                        background: Theme.border;
+                    }
+                }
+                MiniChromeBtn {
+                    y: (parent.height - self.height) / 2;
+                    kind: IconKind.restore-main;
+                    label: "切换回主窗口";
+                    dimmed: !root.window-active;
+                    icon-size: 12.5px;
+                    clicked => {
+                        root.exit-mini();
+                    }
+                }
+                MiniChromeBtn {
+                    y: (parent.height - self.height) / 2;
+                    kind: IconKind.close;
+                    label: "关闭小窗";
+                    is-close: true;
+                    dimmed: !root.window-active;
+                    icon-size: 12.5px;
+                    clicked => {
+                        root.window-close();
+                    }
+                }
+            }
+        }
+    }
+
+    // 64px embedded rounded player card.
+    card := Rectangle {
+        x: 6px;
+        y: root.bar-top + 26px;
+        width: root.width - 12px;
+        height: 64px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.panel;
+
+        // Wheel-scroll volume adjustment over the player card.
+        TouchArea {
+            scroll-event(e) => {
+                if e.delta-y != 0px {
+                    root.bump-volume(e.delta-y > 0px ? 5 : -5);
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height - 3px;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 10px;
+
+            // 44x44 artwork (click restores main window).
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 6px;
+                border-width: art-focus.has-focus ? 1px : 0px;
+                border-color: Theme.accent;
+                art-focus := FocusScope {
+                    accessible-role: button;
+                    accessible-label: "返回主窗口";
+                    accessible-action-default => {
+                        root.exit-mini();
+                    }
+                    key-pressed(e) => {
+                        if !e.repeat && e.text == Key.Return {
+                            root.exit-mini();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                Rectangle {
+                    width: root.has-track ? ArtFit.width(44px, 44px, root.cover) : 44px;
+                    height: root.has-track ? ArtFit.height(44px, 44px, root.cover) : 44px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    background: !root.has-track || root.cover.width == 0 ? Theme.raised : transparent;
+                    clip: true;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: 1phx;
+                        height: 1phx;
+                        background: Theme.raised;
+                    }
+                    if !root.has-track || root.cover.width == 0: Icon {
+                        kind: IconKind.note;
+                        width: 17px;
+                        height: 17px;
+                        color: Theme.text-faint;
+                    }
+                    if root.has-track && root.cover.width > 0: Image {
+                        source: root.cover;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: ImageFit.cover;
+                    }
+                    art-area := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.exit-mini();
+                        }
+                    }
+                    if art-area.has-hover: Rectangle {
+                        background: #0b0b0e8f;
+                        Icon {
+                            kind: IconKind.restore-main;
+                            width: 15px;
+                            height: 15px;
+                            color: #ffffff;
+                        }
+                    }
+                }
+            }
+
+            // Title + heart + interactive subtitle (live lyric / artist · album).
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                alignment: center;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    Text {
+                        text: root.has-track ? root.title : "未在播放";
+                        font-family: Fonts.family(self.text);
+                        color: root.has-track ? Theme.text : Theme.text-faint;
+                        font-size: 13.5px;
+                        font-weight: root.has-track ? 700 : 600;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        opacity: root.window-active ? 1.0 : 0.65;
+                    }
+                    if root.has-track: Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 5px;
+                        border-width: fav-focus.has-focus ? 1px : 0px;
+                        border-color: Theme.accent;
+                        background: fav-area.has-hover ? Theme.win-btn-hover : transparent;
+                        opacity: root.window-active ? 1.0 : 0.65;
+                        fav-focus := FocusScope {
+                            accessible-role: button;
+                            accessible-label: root.favorite ? "取消收藏" : "收藏当前曲目";
+                            accessible-checkable: true;
+                            accessible-checked: root.favorite;
+                            accessible-action-default => {
+                                root.toggle-favorite();
+                            }
+                            key-pressed(e) => {
+                                if !e.repeat && e.text == Key.Return {
+                                    root.toggle-favorite();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+                        Icon {
+                            kind: root.favorite ? IconKind.heart : IconKind.heart-outline;
+                            width: 13px;
+                            height: 13px;
+                            color: root.favorite || fav-area.has-hover ? Theme.accent-text : Theme.text-dim;
+                        }
+                        fav-area := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.toggle-favorite();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 18px;
+                    border-radius: 4px;
+                    border-width: sub-focus.has-focus ? 1px : 0px;
+                    border-color: Theme.accent;
+                    sub-focus := FocusScope {
+                        enabled: root.has-track;
+                        accessible-role: button;
+                        accessible-label: root.lyric-sub ? "切换副行显示为艺人专辑" : "切换副行显示为实时歌词";
+                        accessible-enabled: root.has-track;
+                        accessible-action-default => {
+                            if root.has-track {
+                                root.toggle-lyric-sub();
+                            }
+                        }
+                        key-pressed(e) => {
+                            if root.has-track && !e.repeat && e.text == Key.Return {
+                                root.toggle-lyric-sub();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: start;
+                        if root.show-lyric-in-sub: Rectangle {
+                            horizontal-stretch: 0;
+                            width: 16px;
+                            height: 14px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 3px;
+                            background: Theme.accent-dim;
+                            Text {
+                                text: "词";
+                                color: Theme.accent-text;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                            }
+                        }
+                        Text {
+                            text: !root.has-track ? "点击顶壳图标回到主窗口选曲"
+                                : root.show-lyric-in-sub ? root.active-lyric-line
+                                : root.artist-album;
+                            font-family: Fonts.family(self.text);
+                            color: !root.has-track ? Theme.text-faint
+                                : root.show-lyric-in-sub ? Theme.accent-text
+                                : sub-area.has-hover ? Theme.text : Theme.text-dim;
+                            font-size: 11.5px;
+                            font-weight: root.show-lyric-in-sub ? 500 : 400;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            opacity: root.window-active ? 1.0 : 0.65;
+                        }
+                    }
+                    sub-area := TouchArea {
+                        enabled: root.has-track;
+                        mouse-cursor: root.has-track ? pointer : default;
+                        clicked => {
+                            root.toggle-lyric-sub();
+                        }
+                    }
+                }
+            }
+
+            // Compact transport (prev / play-pause / next).
+            HorizontalLayout {
+                spacing: 2px;
+                alignment: center;
+                MiniCtrlBtn {
+                    y: (parent.height - self.height) / 2;
+                    kind: IconKind.previous;
+                    label: "上一首";
+                    enabled: root.has-track;
+                    dimmed: !root.window-active;
+                    clicked => {
+                        root.previous();
+                    }
+                }
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 16px;
+                    border-width: play-focus.has-focus ? 2px : 0px;
+                    border-color: Theme.accent;
+                    background: play-area.pressed ? Theme.text.darker(15%) : Theme.text;
+                    opacity: !root.has-track ? 0.35 : root.window-active ? 1.0 : 0.65;
+                    play-focus := FocusScope {
+                        enabled: root.has-track;
+                        accessible-role: button;
+                        accessible-label: root.paused ? "播放" : "暂停";
+                        accessible-enabled: root.has-track;
+                        accessible-action-default => {
+                            if root.has-track {
+                                root.toggle-pause();
+                            }
+                        }
+                        key-pressed(e) => {
+                            if root.has-track && !e.repeat && e.text == Key.Return {
+                                root.toggle-pause();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    Icon {
+                        kind: root.paused ? IconKind.play : IconKind.pause;
+                        width: 14px;
+                        height: 14px;
+                        color: Theme.bg;
+                    }
+                    play-area := TouchArea {
+                        enabled: root.has-track;
+                        mouse-cursor: root.has-track ? pointer : default;
+                        clicked => {
+                            root.toggle-pause();
+                        }
+                    }
+                }
+                MiniCtrlBtn {
+                    y: (parent.height - self.height) / 2;
+                    kind: IconKind.next;
+                    label: "下一首";
+                    enabled: root.has-track;
+                    dimmed: !root.window-active;
+                    clicked => {
+                        root.next();
+                    }
+                }
+            }
+        }
+
+        // Floating wheel-volume HUD (auto-fades after 1.1s).
+        Rectangle {
+            visible: self.opacity > 0.01;
+            opacity: root.vol-hud-visible ? 1 : 0;
+            animate opacity { duration: 180ms; easing: ease-out; }
+            x: parent.width - self.width - 8px;
+            y: (parent.height - 3px - self.height) / 2;
+            height: 28px;
+            width: vol-row.preferred-width + 16px;
+            border-radius: 7px;
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.popover-border;
+            drop-shadow-blur: 12px;
+            drop-shadow-offset-y: 3px;
+            drop-shadow-color: #00000048;
+            vol-row := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 7px;
+                Icon {
+                    kind: IconKind.volume;
+                    width: 13px;
+                    height: 13px;
+                    y: (parent.height - self.height) / 2;
+                    color: Theme.accent-text;
+                }
+                Rectangle {
+                    width: 60px;
+                    height: 4px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 2px;
+                    background: Theme.raised;
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * clamp(root.volume / 100, 0, 1);
+                        height: 100%;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+                }
+                Text {
+                    text: round(root.volume) + "%";
+                    width: 30px;
+                    horizontal-alignment: right;
+                    color: Theme.text;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Bottom flush seek bar with hover/drag time preview.
+        seek-strip := Rectangle {
+            x: 2px;
+            y: parent.height - 8px;
+            width: parent.width - 4px;
+            height: 7px;
+            property <bool> hot: seek-area.has-hover || root.seek-dragging;
+
+            Rectangle {
+                y: parent.height - self.height;
+                width: 100%;
+                height: seek-strip.hot ? 5px : 3px;
+                border-radius: 2px;
+                background: Theme.raised;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * root.seek-shown;
+                    height: 100%;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+
+            seek-area := TouchArea {
+                enabled: root.has-track && root.duration-ms > 0;
+                mouse-cursor: self.enabled ? pointer : default;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        root.seek-dragging = true;
+                        root.seek-drag-ratio = clamp(self.mouse-x / max(1px, self.width), 0, 1);
+                        root.seek-hover-ratio = root.seek-drag-ratio;
+                    }
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.seek-dragging {
+                        root.seek-dragging = false;
+                        if root.has-track && root.duration-ms > 0 {
+                            root.seek(round(root.seek-drag-ratio * root.duration-ms));
+                        }
+                    }
+                    if e.kind == PointerEventKind.cancel && root.seek-dragging {
+                        root.seek-dragging = false;
+                    }
+                }
+                moved => {
+                    root.seek-hover-ratio = clamp(self.mouse-x / max(1px, self.width), 0, 1);
+                    if root.seek-dragging {
+                        root.seek-drag-ratio = root.seek-hover-ratio;
+                    }
+                }
+            }
+        }
+
+        if root.has-track && root.duration-ms > 0 && (seek-area.has-hover || root.seek-dragging): Rectangle {
+            property <length> anchor-x: 2px + (parent.width - 4px) * (root.seek-dragging ? root.seek-drag-ratio : root.seek-hover-ratio);
+            x: clamp(6px, self.anchor-x - self.width / 2, parent.width - self.width - 6px);
+            y: parent.height - 28px;
+            height: 20px;
+            width: tip-txt.preferred-width + 12px;
+            border-radius: 5px;
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.popover-border;
+            tip-txt := Text {
+                text: root.preview-text + " / " + root.duration-text;
+                color: Theme.text;
+                font-size: 10.5px;
+                font-weight: 600;
+            }
+        }
+    }
+
+    // 268px expandable rounded drawer canvas (below card at y=96px, or above top bar at y=6px).
+    if root.drawer-open: Rectangle {
+        x: 6px;
+        y: root.show-up ? 6px : 96px;
+        width: root.width - 12px;
+        height: 268px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.panel;
+
+        VerticalLayout {
+            padding: 1px;
+            spacing: 0px;
+
+            // Drawer tab bar.
+            Rectangle {
+                height: 36px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    MiniDrawerPill {
+                        y: (parent.height - self.height) / 2;
+                        text: "歌词";
+                        selected: root.drawer == 1;
+                        clicked => {
+                            root.set-drawer(1);
+                        }
+                    }
+                    MiniDrawerPill {
+                        y: (parent.height - self.height) / 2;
+                        text: "队列";
+                        count: root.queue-total > 0 ? root.queue-total : "";
+                        selected: root.drawer == 2;
+                        clicked => {
+                            root.set-drawer(2);
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    if root.drawer == 1 && root.lyrics-source != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 18px;
+                        width: src-txt.preferred-width + 10px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        src-txt := Text {
+                            text: root.lyrics-source;
+                            color: Theme.text-faint;
+                            font-size: 10px;
+                            font-weight: 600;
+                        }
+                    }
+                    if root.drawer == 1 && root.lyrics-can-translate: Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 24px;
+                        height: 22px;
+                        border-radius: 5px;
+                        border-width: (tr-focus.has-focus || root.lyrics-translation-shown) ? 1px : 0px;
+                        border-color: tr-focus.has-focus ? Theme.accent : Theme.accent.with-alpha(0.32);
+                        background: root.lyrics-translation-shown ? Theme.accent-dim
+                            : tr-area.has-hover ? Theme.surface-hover : transparent;
+                        tr-focus := FocusScope {
+                            accessible-role: button;
+                            accessible-label: root.lyrics-translation-shown ? "隐藏歌词翻译" : "显示歌词翻译";
+                            accessible-checkable: true;
+                            accessible-checked: root.lyrics-translation-shown;
+                            accessible-action-default => {
+                                root.lyrics-tool("translate");
+                            }
+                            key-pressed(e) => {
+                                if !e.repeat && e.text == Key.Return {
+                                    root.lyrics-tool("translate");
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+                        Text {
+                            text: "译";
+                            color: root.lyrics-translation-shown ? Theme.accent-text
+                                : tr-area.has-hover ? Theme.text : Theme.text-dim;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        tr-area := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.lyrics-tool("translate");
+                            }
+                        }
+                    }
+                    if root.drawer == 2 && RadioState.supported: Rectangle {
+                        property <bool> armed: RadioState.auto-play && !RadioState.paused-by-mode;
+                        y: (parent.height - self.height) / 2;
+                        width: 24px;
+                        height: 22px;
+                        border-radius: 5px;
+                        border-width: (auto-focus.has-focus || self.armed) ? 1px : 0px;
+                        border-color: auto-focus.has-focus ? Theme.accent : Theme.accent.with-alpha(0.32);
+                        background: self.armed ? Theme.accent-dim
+                            : auto-area.has-hover ? Theme.surface-hover : transparent;
+                        auto-focus := FocusScope {
+                            accessible-role: button;
+                            accessible-label: RadioState.auto-play ? "关闭相似续播" : "开启相似续播";
+                            accessible-checkable: true;
+                            accessible-checked: RadioState.auto-play;
+                            accessible-action-default => {
+                                RadioState.toggle-auto-play(!RadioState.auto-play);
+                            }
+                            key-pressed(e) => {
+                                if !e.repeat && e.text == Key.Return {
+                                    RadioState.toggle-auto-play(!RadioState.auto-play);
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+                        Icon {
+                            kind: IconKind.infinity;
+                            width: 13px;
+                            height: 13px;
+                            color: parent.armed ? Theme.accent-text
+                                : auto-area.has-hover ? Theme.text : Theme.text-dim;
+                        }
+                        auto-area := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                RadioState.toggle-auto-play(!RadioState.auto-play);
+                            }
+                        }
+                    }
+                    if root.drawer == 2: MiniChromeBtn {
+                        y: (parent.height - self.height) / 2;
+                        kind: IconKind.locate;
+                        label: "定位到当前曲目";
+                        icon-size: 12.5px;
+                        enabled: root.queue-current >= 0;
+                        clicked => {
+                            mini-queue.locate();
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+
+            // Drawer body.
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 0px;
+
+                if root.drawer == 1: MiniLyricsPane {
+                    width: 100%;
+                    height: 100%;
+                    lines: root.lyrics;
+                    active: root.lyrics-active;
+                    synced: root.lyrics-synced;
+                    has-track: root.has-track;
+                    reset-seq: root.lyrics-reset-seq;
+                    seek-line(i) => {
+                        root.lyrics-seek(i);
+                    }
+                }
+
+                mini-queue := MiniQueuePane {
+                    visible: root.drawer == 2;
+                    width: 100%;
+                    height: 100%;
+                    rows: root.queue;
+                    current: root.queue-current;
+                    play(uid) => {
+                        root.play-queue-item(uid);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -29,6 +29,8 @@ pub struct Settings {
     pub sidebar_width: f32,
     /// Main window size when it was last closed.
     pub window: WindowState,
+    /// Mini-player position and preferences, isolated from [`Self::window`].
+    pub mini_window: MiniWindowState,
     pub repeat: Repeat,
     pub shuffle: bool,
     /// Closing the window hides it to the tray (Windows).
@@ -194,6 +196,59 @@ impl RightPanel {
     }
 }
 
+/// Option A1 compact mini-player dimensions (logical px).
+pub const MINI_WIDTH_LOGICAL: f32 = 404.0;
+pub const MINI_COLLAPSED_HEIGHT_LOGICAL: f32 = 96.0;
+pub const MINI_EXPANDED_HEIGHT_LOGICAL: f32 = 370.0;
+pub const MINI_DRAWER_DELTA_LOGICAL: f32 =
+    MINI_EXPANDED_HEIGHT_LOGICAL - MINI_COLLAPSED_HEIGHT_LOGICAL;
+const MINI_TOP_BAR_LOGICAL: f32 = 26.0;
+/// Conservative taskbar reserve (logical px) when OS work area is not queried
+/// via `unsafe` platform APIs.
+const TASKBAR_RESERVE_LOGICAL: f32 = 56.0;
+const SCREEN_MARGIN_LOGICAL: f32 = 18.0;
+
+/// Physical monitor bounding rectangle (outer coordinates, physical px)
+/// paired with that monitor's live DPI scale factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale_factor: f32,
+}
+
+impl MonitorRect {
+    /// Returns a finite DPI scale factor clamped to at least `1.0`.
+    #[must_use]
+    pub fn effective_scale(self) -> f32 {
+        if self.scale_factor.is_finite() {
+            self.scale_factor.max(1.0)
+        } else {
+            1.0
+        }
+    }
+}
+
+/// Planned outer vertical geometry when expanding the mini-player drawer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrawerExpansion {
+    /// `true` when the drawer opens above the 26px top bar.
+    pub expand_up: bool,
+    /// Target outer top-left Y coordinate (physical px) while expanded.
+    pub visual_y: i32,
+    /// Exact upward shift (`anchor_y - visual_y`, physical px) to add back
+    /// when collapsing or extracting the collapsed mini-bar anchor.
+    pub shift_y: i32,
+}
+
+fn scaled_px(logical: f32, scale: f32) -> i32 {
+    #[allow(clippy::cast_possible_truncation)]
+    let px = (logical * scale.max(1.0)).round() as i32;
+    px
+}
+
 /// Main window size (logical px), position (outer top-left, physical px;
 /// `None`: let the system place it), both from before maximizing, and
 /// whether it was maximized.
@@ -240,6 +295,168 @@ impl WindowState {
         } else {
             (self.x, self.y) = (None, None);
         }
+    }
+
+    /// Checks whether a normal main-window outer position is still reachable on
+    /// any connected monitor (evaluated using each candidate monitor's own DPI
+    /// scale) and falls back to centering on `fallback_monitor`.
+    #[must_use]
+    pub fn resolve_position(
+        saved: (i32, i32),
+        logical_width: f32,
+        logical_height: f32,
+        monitors: &[MonitorRect],
+        fallback_monitor: Option<MonitorRect>,
+    ) -> (i32, i32) {
+        let (x, y) = saved;
+        let reachable = monitors.iter().any(|m| {
+            let scale = m.effective_scale();
+            let width_px = scaled_px(logical_width, scale);
+            let title_bar_px = scaled_px(46.0, scale);
+            let min_overlap_px = scaled_px(100.0, scale);
+            let min_v_overlap_px = scaled_px(16.0, scale);
+            let taskbar_px = scaled_px(TASKBAR_RESERVE_LOGICAL, scale);
+            let work_bottom = (m.y + m.height - taskbar_px).max(m.y + title_bar_px);
+            let v_overlap = (y + title_bar_px).min(work_bottom) - y.max(m.y);
+            let h_overlap = (x + width_px).min(m.x + m.width) - x.max(m.x);
+            v_overlap >= min_v_overlap_px && h_overlap >= min_overlap_px
+        });
+        if reachable {
+            return saved;
+        }
+        if let Some(m) = fallback_monitor.or_else(|| monitors.first().copied()) {
+            let scale = m.effective_scale();
+            let width_px = scaled_px(logical_width, scale);
+            let height_px = scaled_px(logical_height, scale);
+            let cx = m.x + (m.width - width_px).max(0) / 2;
+            let cy = m.y + (m.height - height_px).max(0) / 2;
+            return (cx, cy);
+        }
+        saved
+    }
+}
+
+/// Persisted anchor position (outer top-left of the collapsed mini bar,
+/// physical px) and preferences of the compact mini-player window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MiniWindowState {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    /// Keep the mini-player above other windows (`AlwaysOnTop`).
+    pub always_on_top: bool,
+    /// Show the live single-line synced lyric in the subtitle row when available.
+    pub show_lyric_sub: bool,
+}
+
+impl Default for MiniWindowState {
+    fn default() -> Self {
+        Self {
+            x: None,
+            y: None,
+            always_on_top: true,
+            show_lyric_sub: true,
+        }
+    }
+}
+
+impl MiniWindowState {
+    /// Rejects partial or absurd coordinates (e.g. minimized Windows `-32000`).
+    pub fn sanitize(&mut self) {
+        let sane = |v: Option<i32>| v.filter(|v| (-20_000..=40_000).contains(v));
+        if let (Some(x), Some(y)) = (sane(self.x), sane(self.y)) {
+            (self.x, self.y) = (Some(x), Some(y));
+        } else {
+            (self.x, self.y) = (None, None);
+        }
+    }
+
+    /// Returns whether a saved collapsed mini-bar anchor `(x, y)` keeps a
+    /// usable portion of its 26px drag strip reachable inside at least one
+    /// connected monitor's safe work area (evaluated at that monitor's DPI).
+    #[must_use]
+    pub fn anchor_reachable(x: i32, y: i32, monitors: &[MonitorRect]) -> bool {
+        monitors.iter().any(|m| {
+            let scale = m.effective_scale();
+            let w = scaled_px(MINI_WIDTH_LOGICAL, scale);
+            let bar_h = scaled_px(MINI_TOP_BAR_LOGICAL, scale);
+            let min_h_overlap = scaled_px(80.0, scale);
+            let min_v_overlap = scaled_px(16.0, scale);
+            let taskbar = scaled_px(TASKBAR_RESERVE_LOGICAL, scale);
+            let work_bottom = (m.y + m.height - taskbar).max(m.y + bar_h);
+            let v_overlap = (y + bar_h).min(work_bottom) - y.max(m.y);
+            let h_overlap = (x + w).min(m.x + m.width) - x.max(m.x);
+            v_overlap >= min_v_overlap && h_overlap >= min_h_overlap
+        })
+    }
+
+    /// Default bottom-right anchor inside `monitor`, leaving headroom for the
+    /// taskbar at `monitor`'s own DPI scale.
+    #[must_use]
+    pub fn default_anchor(monitor: MonitorRect) -> (i32, i32) {
+        let scale = monitor.effective_scale();
+        let w = scaled_px(MINI_WIDTH_LOGICAL, scale);
+        let h = scaled_px(MINI_COLLAPSED_HEIGHT_LOGICAL, scale);
+        let margin = scaled_px(SCREEN_MARGIN_LOGICAL, scale);
+        let taskbar = scaled_px(TASKBAR_RESERVE_LOGICAL, scale);
+        let x = (monitor.x + monitor.width - w - margin).max(monitor.x + margin);
+        let y = (monitor.y + monitor.height - taskbar - h - margin).max(monitor.y + margin);
+        (x, y)
+    }
+
+    /// Resolves the target collapsed mini-bar anchor from an optional saved
+    /// coordinate, falling back to `fallback_monitor`'s bottom-right corner.
+    #[must_use]
+    pub fn resolve_anchor(
+        saved: Option<(i32, i32)>,
+        monitors: &[MonitorRect],
+        fallback_monitor: Option<MonitorRect>,
+    ) -> Option<(i32, i32)> {
+        if let Some((x, y)) = saved
+            && Self::anchor_reachable(x, y, monitors)
+        {
+            return Some((x, y));
+        }
+        fallback_monitor
+            .or_else(|| monitors.first().copied())
+            .map(Self::default_anchor)
+    }
+
+    /// Decides whether expanding the mini drawer from collapsed anchor `anchor_y`
+    /// should grow upward (drawer above the 26px top bar so the clicked button
+    /// and player card stay pinned). Records the exact `shift_y` so clamped
+    /// upward expansion round-trips back to the original anchor on collapse.
+    #[must_use]
+    pub fn plan_drawer_expansion(anchor_y: i32, monitor: MonitorRect) -> DrawerExpansion {
+        let scale = monitor.effective_scale();
+        let collapsed_h = scaled_px(MINI_COLLAPSED_HEIGHT_LOGICAL, scale);
+        let delta_h = scaled_px(MINI_DRAWER_DELTA_LOGICAL, scale);
+        let taskbar = scaled_px(TASKBAR_RESERVE_LOGICAL, scale);
+        let pad = scaled_px(8.0, scale);
+        let work_bottom = monitor.y + monitor.height - taskbar;
+        let space_below = work_bottom - (anchor_y + collapsed_h);
+        if space_below >= delta_h + pad {
+            DrawerExpansion {
+                expand_up: false,
+                visual_y: anchor_y,
+                shift_y: 0,
+            }
+        } else {
+            let visual_y = (anchor_y - delta_h).max(monitor.y);
+            DrawerExpansion {
+                expand_up: true,
+                visual_y,
+                shift_y: anchor_y - visual_y,
+            }
+        }
+    }
+
+    /// Converts the window's current outer position back into the collapsed
+    /// 96px mini-bar anchor coordinate using the `shift_y` from
+    /// [`Self::plan_drawer_expansion`].
+    #[must_use]
+    pub fn collapsed_anchor_from_outer(x: i32, y: i32, shift_y: i32) -> (i32, i32) {
+        (x, y + shift_y)
     }
 }
 
@@ -410,6 +627,7 @@ impl Default for Settings {
             right_panel: RightPanel::default(),
             sidebar_width: SIDEBAR_WIDTH,
             window: WindowState::default(),
+            mini_window: MiniWindowState::default(),
             repeat: Repeat::Off,
             shuffle: false,
             close_to_tray: false,
@@ -539,6 +757,7 @@ impl Settings {
         settings.sidebar_width = sidebar_width(settings.sidebar_width);
         settings.layout_version = LAYOUT_VERSION;
         settings.window.sanitize();
+        settings.mini_window.sanitize();
         settings.shortcuts.merge_defaults();
         settings.audio_device = settings
             .audio_device
@@ -616,6 +835,12 @@ mod tests {
                 x: Some(-1800),
                 y: Some(40),
                 maximized: true,
+            },
+            mini_window: MiniWindowState {
+                x: Some(1480),
+                y: Some(920),
+                always_on_top: false,
+                show_lyric_sub: false,
             },
             repeat: Repeat::One,
             shuffle: true,
@@ -714,6 +939,33 @@ mod tests {
         fs::write(Settings::path(&dir), br#"{"window": {"x": 120}}"#).unwrap();
         assert_eq!(Settings::load(&dir).window.x, None);
 
+        // Mini-window state defaults cleanly when absent in legacy files and
+        // drops partial or out-of-range coordinates.
+        fs::write(Settings::path(&dir), br#"{"volume": 80}"#).unwrap();
+        assert_eq!(Settings::load(&dir).mini_window, MiniWindowState::default());
+
+        fs::write(
+            Settings::path(&dir),
+            br#"{"miniWindow": {"x": -32000, "y": -32000, "alwaysOnTop": false, "showLyricSub": false}}"#,
+        )
+        .unwrap();
+        let mini = Settings::load(&dir).mini_window;
+        assert_eq!(
+            mini,
+            MiniWindowState {
+                x: None,
+                y: None,
+                always_on_top: false,
+                show_lyric_sub: false,
+            }
+        );
+
+        fs::write(Settings::path(&dir), br#"{"miniWindow": {"x": 500}}"#).unwrap();
+        let mini = Settings::load(&dir).mini_window;
+        assert_eq!((mini.x, mini.y), (None, None));
+        assert!(mini.always_on_top);
+        assert!(mini.show_lyric_sub);
+
         fs::write(Settings::path(&dir), b"nope").unwrap();
         assert_eq!(Settings::load(&dir), Settings::default());
         assert_eq!(fs::read(dir.join("settings.json.bak")).unwrap(), b"nope");
@@ -782,5 +1034,194 @@ mod tests {
         assert_eq!(pref.preferred_exclusive_mode(), ExclusiveMode::Wasapi);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mini_window_geometry_reachability_expansion_and_recovery() {
+        const MONITOR_1080P: MonitorRect = MonitorRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale_factor: 1.0,
+        };
+        const MONITOR_4K_150: MonitorRect = MonitorRect {
+            x: 0,
+            y: 0,
+            width: 3840,
+            height: 2160,
+            scale_factor: 1.5,
+        };
+        let monitors = [MONITOR_1080P];
+
+        assert!(MiniWindowState::anchor_reachable(1498, 910, &monitors));
+        assert!(MiniWindowState::anchor_reachable(-300, 100, &monitors));
+        assert!(!MiniWindowState::anchor_reachable(2400, 400, &monitors));
+        assert!(!MiniWindowState::anchor_reachable(500, -40, &monitors));
+        // Reject anchors obscured by the taskbar or peeking by only 1px.
+        assert!(!MiniWindowState::anchor_reachable(500, 1060, &monitors));
+        assert!(!MiniWindowState::anchor_reachable(500, 1020, &monitors));
+        assert!(!MiniWindowState::anchor_reachable(500, -25, &monitors));
+        assert!(MiniWindowState::anchor_reachable(500, 1008, &monitors));
+
+        // Mixed-DPI multi-monitor reachability uses each candidate monitor's own DPI.
+        let mixed = [
+            MonitorRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                scale_factor: 1.5,
+            },
+            MonitorRect {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                scale_factor: 1.0,
+            },
+        ];
+        // On a 150% monitor (606px wide), x = -380 keeps 226px visible (>= 120px).
+        assert!(MiniWindowState::anchor_reachable(-380, 400, &mixed));
+        // On a 100% monitor (404px wide), x = -380 only keeps 24px visible (< 80px).
+        assert!(!MiniWindowState::anchor_reachable(-380, 400, &monitors));
+
+        let dual = [
+            MonitorRect {
+                x: -1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                scale_factor: 1.0,
+            },
+            MONITOR_1080P,
+        ];
+        assert!(MiniWindowState::anchor_reachable(-500, 800, &dual));
+
+        // Default bottom-right anchor leaves taskbar clearance at 100% and 150% DPI.
+        let (x, y) = MiniWindowState::default_anchor(MONITOR_1080P);
+        assert_eq!((x, y), (1920 - 404 - 18, 1080 - 56 - 96 - 18));
+        let (x4, y4) = MiniWindowState::default_anchor(MONITOR_4K_150);
+        assert_eq!((x4, y4), (3840 - 606 - 27, 2160 - 84 - 144 - 27));
+
+        // Upper screen opens downward; bottom-right opens upward with exact round-trip.
+        let plan = MiniWindowState::plan_drawer_expansion(40, MONITOR_1080P);
+        assert_eq!(
+            plan,
+            DrawerExpansion {
+                expand_up: false,
+                visual_y: 40,
+                shift_y: 0,
+            }
+        );
+        assert_eq!(
+            MiniWindowState::collapsed_anchor_from_outer(1400, plan.visual_y, plan.shift_y),
+            (1400, 40)
+        );
+
+        let plan = MiniWindowState::plan_drawer_expansion(y, MONITOR_1080P);
+        assert_eq!(
+            plan,
+            DrawerExpansion {
+                expand_up: true,
+                visual_y: y - 274,
+                shift_y: 274,
+            }
+        );
+        assert_eq!(
+            MiniWindowState::collapsed_anchor_from_outer(x, plan.visual_y, plan.shift_y),
+            (x, y)
+        );
+
+        let plan4 = MiniWindowState::plan_drawer_expansion(y4, MONITOR_4K_150);
+        assert_eq!(
+            plan4,
+            DrawerExpansion {
+                expand_up: true,
+                visual_y: y4 - 411,
+                shift_y: 411,
+            }
+        );
+        assert_eq!(
+            MiniWindowState::collapsed_anchor_from_outer(x4, plan4.visual_y, plan4.shift_y),
+            (x4, y4)
+        );
+
+        // Short display clamps upward expansion to monitor top AND round-trips
+        // cleanly back to the original anchor on collapse/save (including drags).
+        let short = MonitorRect {
+            x: 0,
+            y: 100,
+            width: 1280,
+            height: 360,
+            scale_factor: 1.0,
+        };
+        let clamped = MiniWindowState::plan_drawer_expansion(250, short);
+        assert_eq!(
+            clamped,
+            DrawerExpansion {
+                expand_up: true,
+                visual_y: 100,
+                shift_y: 150,
+            }
+        );
+        assert_eq!(
+            MiniWindowState::collapsed_anchor_from_outer(600, clamped.visual_y, clamped.shift_y),
+            (600, 250)
+        );
+        // Dragging the clamped expanded window by (+40, +20) shifts the restored anchor equally.
+        assert_eq!(
+            MiniWindowState::collapsed_anchor_from_outer(
+                640,
+                clamped.visual_y + 20,
+                clamped.shift_y
+            ),
+            (640, 270)
+        );
+
+        // Off-screen or taskbar-obscured saved mini anchor falls back to bottom-right.
+        assert_eq!(
+            MiniWindowState::resolve_anchor(Some((300, 200)), &monitors, Some(MONITOR_1080P)),
+            Some((300, 200))
+        );
+        assert_eq!(
+            MiniWindowState::resolve_anchor(Some((3000, 200)), &monitors, Some(MONITOR_1080P)),
+            Some((x, y))
+        );
+        assert_eq!(
+            MiniWindowState::resolve_anchor(Some((500, 1060)), &monitors, Some(MONITOR_1080P)),
+            Some((x, y))
+        );
+
+        // Main window reachability uses destination monitor DPI and recenters on fallback.
+        assert_eq!(
+            WindowState::resolve_position((100, 80), 1280.0, 800.0, &monitors, Some(MONITOR_1080P)),
+            (100, 80)
+        );
+        assert_eq!(
+            WindowState::resolve_position(
+                (2500, 80),
+                1280.0,
+                800.0,
+                &monitors,
+                Some(MONITOR_1080P)
+            ),
+            (320, 140)
+        );
+        // Mixed-DPI main window: valid on 150% monitor (width 1920px at x = -1750 leaves 170px >= 150px).
+        assert_eq!(
+            WindowState::resolve_position((-1750, 80), 1280.0, 800.0, &mixed, Some(MONITOR_1080P)),
+            (-1750, 80)
+        );
+        assert_eq!(
+            WindowState::resolve_position(
+                (-1750, 80),
+                1280.0,
+                800.0,
+                &monitors,
+                Some(MONITOR_1080P)
+            ),
+            (320, 140)
+        );
     }
 }

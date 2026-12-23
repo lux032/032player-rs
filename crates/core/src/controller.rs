@@ -257,6 +257,8 @@ pub enum Command {
     SetSidebarWidth(f32),
     /// Main window size, sent when the app quits.
     SetWindow(crate::settings::WindowState),
+    /// Compact mini-player position and preferences.
+    SetMiniWindow(crate::settings::MiniWindowState),
     SetCloseToTray(bool),
     /// Volume fade on play / pause.
     SetFadeOnPause(bool),
@@ -1928,6 +1930,10 @@ impl Core {
             Command::SetWindow(mut window) => {
                 window.sanitize();
                 self.update_settings(|s| s.window = window);
+            }
+            Command::SetMiniWindow(mut mini) => {
+                mini.sanitize();
+                self.update_settings(|s| s.mini_window = mini);
             }
             Command::SetSidebarWidth(width) => {
                 self.update_settings(|s| s.sidebar_width = crate::settings::sidebar_width(width));

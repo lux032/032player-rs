@@ -764,8 +764,25 @@ impl Ui {
         self.grids[GRID_SERIES_ALBUMS].set_playing(&ids);
     }
 
+    /// Keeps the single-line synced lyric subtitle in sync with `lyrics-active`.
+    fn sync_np_lyric_line(&self, w: &AppWindow) {
+        let line = if w.get_lyrics_synced() {
+            usize::try_from(w.get_lyrics_active())
+                .ok()
+                .and_then(|i| self.lyrics.row_data(i))
+                .map(|row| row.text)
+                .unwrap_or_default()
+        } else {
+            SharedString::new()
+        };
+        w.set_np_lyric_line(line);
+    }
+
     /// The current cover at the size of the right panel's cover.
     pub(super) fn load_now_large(&self, w: &AppWindow, artwork: &str) {
+        if w.get_mini_mode() {
+            return;
+        }
         let side = w.get_np_art_side();
         let px = physical_box(side, side, self.scale(w));
         let key = (!artwork.is_empty()).then(|| image_key(artwork, px, ArtworkFit::Contain));
@@ -788,6 +805,9 @@ impl Ui {
     /// Full-screen player opened, closed, resized, switched tabs or the
     /// track changed: the original cover at the shown size.
     pub(super) fn full_changed(&self, w: &AppWindow) {
+        if w.get_mini_mode() {
+            return;
+        }
         if !w.get_full_open() {
             // Free the large image; it is reloaded (byte cache) on reopen.
             *self.full_cover_key.borrow_mut() = None;
@@ -862,6 +882,9 @@ impl Ui {
 
     /// Reloads the open detail cover for a new header size or scale.
     pub(super) fn reload_detail_cover(&self, w: &AppWindow) {
+        if w.get_mini_mode() {
+            return;
+        }
         let path = self
             .detail_cover_key
             .borrow()
@@ -962,6 +985,9 @@ pub fn apply(event: Event) {
             }
         }
         Event::SignedOut(reason) => {
+            if w.get_mini_mode() {
+                ui.exit_mini_mode(w);
+            }
             ui.finish_restore(w);
             ui.cancel_scroll_restore();
             w.set_content_scroll_y(0.0);
@@ -1025,8 +1051,10 @@ pub fn apply(event: Event) {
             w.set_lyrics_synced(false);
             w.set_lyrics_source(SharedString::new());
             w.set_lyrics_translated_lines(false);
+            w.set_np_lyric_line(SharedString::new());
             *ui.queue_all.borrow_mut() = (Vec::new(), None);
             ui.queue_search.borrow_mut().clear();
+            *ui.saved_queue_search.borrow_mut() = None;
             w.set_queue_search(SharedString::new());
             ui.queue_covers.borrow_mut().clear();
             ui.queue_paths.borrow_mut().clear();
@@ -1272,6 +1300,7 @@ pub fn apply(event: Event) {
             w.set_playing_id(-1);
             w.set_np_year("".into());
             w.set_np_favorite(false);
+            w.set_np_lyric_line(SharedString::new());
             *ui.now_cover_key.borrow_mut() = None;
             *ui.now_large_key.borrow_mut() = None;
             w.set_np_cover(Image::default());
@@ -1389,6 +1418,7 @@ pub fn apply(event: Event) {
             w.set_lyrics_synced(synced);
             w.set_lyrics_active(-1);
             w.set_lyrics_source(source.unwrap_or_default().into());
+            ui.sync_np_lyric_line(w);
         }
         Event::Queue { items, current } => {
             *ui.queue_all.borrow_mut() = (items, current);
@@ -1443,6 +1473,7 @@ pub fn apply(event: Event) {
         Event::AsioState(state) => ui.set_asio_state(w, state),
         Event::LyricsActive(active) => {
             w.set_lyrics_active(active.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
+            ui.sync_np_lyric_line(w);
         }
         Event::LyricsReset => {
             w.set_lyrics_reset_seq(w.get_lyrics_reset_seq().wrapping_add(1));

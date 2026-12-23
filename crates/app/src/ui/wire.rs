@@ -39,6 +39,8 @@ pub fn install(window: &AppWindow, commander: Commander, settings: &Settings) {
     window.set_panel_split(panel.split);
     window.set_panel_width(panel.width);
     window.set_sidebar_width(settings.sidebar_width);
+    window.set_mini_pinned(settings.mini_window.always_on_top);
+    window.set_mini_lyric_sub(settings.mini_window.show_lyric_sub);
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
     window.on_open_logs(|| {
         let dir = crate::log_dir();
@@ -137,8 +139,10 @@ pub fn install(window: &AppWindow, commander: Commander, settings: &Settings) {
         queue_covers: Rc::default(),
         queue_paths: Rc::default(),
         queue_search: RefCell::default(),
+        saved_queue_search: RefCell::default(),
         last_scale: Cell::new(window.window().scale_factor()),
         window_state: Cell::new(settings.window),
+        mini_window: Cell::new(settings.mini_window),
         update_url: RefCell::default(),
         device_names: RefCell::new(vec![None]),
         device_labels: RefCell::new(vec!["系统默认".into()]),
@@ -203,6 +207,10 @@ pub fn install(window: &AppWindow, commander: Commander, settings: &Settings) {
             ui.query(w, 7, w.get_q_all_artists());
         });
     });
+    window.on_toggle_mini_mode(|| with_ui(|ui, w| ui.toggle_mini_mode(w)));
+    window.on_mini_toggle_pinned(|| with_ui(|ui, w| ui.toggle_mini_pinned(w)));
+    window.on_mini_set_drawer(|tab| with_ui(|ui, w| ui.set_mini_drawer(w, tab)));
+    window.on_mini_toggle_lyric_sub(|| with_ui(|ui, w| ui.toggle_mini_lyric_sub(w)));
     window.on_full_changed(|| with_ui(|ui, w| ui.full_changed(w)));
     window.on_open_update(|| {
         with_ui(|ui, _| {
@@ -302,6 +310,9 @@ pub fn install(window: &AppWindow, commander: Commander, settings: &Settings) {
     window.on_clear_filter(|target| with_ui(|ui, w| ui.filter_by_artist(w, target == 0, None)));
     window.on_card_layout_changed(|grid, columns, card_size| {
         with_ui(|ui, w| {
+            if w.get_mini_mode() {
+                return;
+            }
             // Posters are 2:3.
             let poster = matches!(
                 grid,
@@ -479,10 +490,19 @@ pub fn install(window: &AppWindow, commander: Commander, settings: &Settings) {
         }
     });
     // The detail header cover follows the header's cover size.
-    window.on_detail_art_changed(|| with_ui(|ui, w| ui.reload_detail_cover(w)));
+    window.on_detail_art_changed(|| {
+        with_ui(|ui, w| {
+            if !w.get_mini_mode() {
+                ui.reload_detail_cover(w);
+            }
+        });
+    });
     // The right panel cover follows the panel width.
     window.on_np_art_changed(|| {
         with_ui(|ui, w| {
+            if w.get_mini_mode() {
+                return;
+            }
             let artwork = ui.now.borrow().as_ref().map(|n| n.artwork.clone());
             ui.load_now_large(w, &artwork.unwrap_or_default());
         });

@@ -7,8 +7,11 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
-    /// Left click on the icon or "打开主窗口".
+    /// Left click on the tray icon: restores the window in its current mode.
     Show,
+    /// Menu "打开主窗口": restores the full main window (exiting mini mode if active).
+    ShowMain,
+    ToggleMiniMode,
     TogglePause,
     Next,
     Previous,
@@ -18,6 +21,7 @@ pub enum TrayAction {
 
 pub struct Tray {
     icon: TrayIcon,
+    mini_item: MenuItem,
 }
 
 impl Tray {
@@ -28,6 +32,7 @@ impl Tray {
         height: u32,
         on_action: impl Fn(TrayAction) + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        let mini_item = MenuItem::new("进入小窗模式", true, None);
         let items = [
             (
                 MenuItem::new("播放 / 暂停", true, None),
@@ -36,7 +41,11 @@ impl Tray {
             (MenuItem::new("下一首", true, None), TrayAction::Next),
             (MenuItem::new("上一首", true, None), TrayAction::Previous),
             (MenuItem::new("停止", true, None), TrayAction::Stop),
-            (MenuItem::new("打开主窗口", true, None), TrayAction::Show),
+            (mini_item.clone(), TrayAction::ToggleMiniMode),
+            (
+                MenuItem::new("打开主窗口", true, None),
+                TrayAction::ShowMain,
+            ),
             (MenuItem::new("退出", true, None), TrayAction::Quit),
         ];
         let separator = PredefinedMenuItem::separator();
@@ -48,6 +57,7 @@ impl Tray {
             &separator,
             &items[4].0,
             &items[5].0,
+            &items[6].0,
         ])
         .map_err(|e| e.to_string())?;
         let ids: Vec<(MenuId, TrayAction)> = items
@@ -80,7 +90,19 @@ impl Tray {
             .with_icon(icon)
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { icon: tray })
+        Ok(Self {
+            icon: tray,
+            mini_item,
+        })
+    }
+
+    /// Updates the mini-mode toggle menu label.
+    pub fn set_mini_mode(&self, mini: bool) {
+        self.mini_item.set_text(if mini {
+            "切换回主窗口"
+        } else {
+            "进入小窗模式"
+        });
     }
 
     /// Hover text, e.g. the current track.
